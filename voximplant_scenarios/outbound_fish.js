@@ -12,6 +12,10 @@ require(Modules.OpenAI);
  * держит отсчёт не дольше 2 с. Ответ абонента обнуляет счётчик. Страховка —
  * 60 с без слов абонента и работы модели → прощание. Блок «ТИШИНА В ТРУБКЕ»
  * одинаковый во входящем и исходящем.
+ * Конец речи агента: прокси шлёт speech_done после каждой паузы Fish (длинный
+ * ответ идёт кусками), speech_started снова считает агента говорящим и
+ * отменяет hangup / снятие защиты приветствия, запланированные по прошлому
+ * куску. Нужен прокси с честным remaining_ms (handler_fish_tts, ветка 2911-2026).
  *
  * Тот же каскад, что в inbound_fish v2.1 (ASR → LLM → TTS, каждое звено своё):
  *
@@ -169,6 +173,7 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
     var watchdogDisabled = false;
     var hangupAfterSpeech = false;
     var hangupGuardTimer = null;
+    var hangupSpeechTimer = null;  // hangup через remaining_ms после speech_done (отменяет speech_started)
 
     // ── Тишина в трубке ─────────────────────────────────────────────────────
     var silenceTimer = null;     // тикер проверки тишины
@@ -182,6 +187,7 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
     // ── Приветствие и мьют ──────────────────────────────────────────────────
     var greetingPending = false;   // приветствие ещё звучит — не перебиваем
     var greetingGuardTimer = null;
+    var greetingDoneTimer = null;  // снятие защиты через remaining_ms после speech_done (отменяет speech_started)
     var greetingSentAt = 0;
     var audioLinked = false;       // аудио абонента подключено к ASR/VAD
     var muteTimer = null;
@@ -325,7 +331,9 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
 
         disarmWatchdog();
         if (hangupGuardTimer) { clearTimeout(hangupGuardTimer); hangupGuardTimer = null; }
+        if (hangupSpeechTimer) { clearTimeout(hangupSpeechTimer); hangupSpeechTimer = null; }
         if (greetingGuardTimer) { clearTimeout(greetingGuardTimer); greetingGuardTimer = null; }
+        if (greetingDoneTimer) { clearTimeout(greetingDoneTimer); greetingDoneTimer = null; }
         if (muteTimer) { clearTimeout(muteTimer); muteTimer = null; }
         clearTurnTimers();
         stopSilenceWatch();
@@ -582,7 +590,23 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
             }
             if (!msg || !msg.event) return;
 
+            // Прокси шлёт speech_done после КАЖДОЙ паузы Fish, а длинную
+            // реплику Fish отдаёт кусками: speech_done → speech_started → …
+            // Поэтому speech_started снова считает агента говорящим и отменяет
+            // то, что было запланировано по прошлому куску: hangup после
+            // прощания и снятие защиты приветствия. Агент молчит только после
+            // последнего speech_done + remaining_ms.
             if (msg.event === "speech_started") {
+                agentTextPending = true;
+                if (hangupSpeechTimer) {
+                    clearTimeout(hangupSpeechTimer);
+                    hangupSpeechTimer = null;
+                    Logger.write("[Fish] ▶ речь продолжилась — hangup ждёт следующего speech_done");
+                }
+                if (greetingDoneTimer) {
+                    clearTimeout(greetingDoneTimer);
+                    greetingDoneTimer = null;
+                }
                 confirmAudio();
             } else if (msg.event === "speech_done") {
                 var remaining = typeof msg.remaining_ms === "number" ? msg.remaining_ms : 0;
@@ -592,7 +616,11 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
                 if (greetingPending) {
                     // Приветствие договорено — снимаем защиту от перебивания
                     // ровно тогда, когда абонент его дослушает.
-                    setTimeout(function() { onGreetingFinished("speech done"); }, remaining);
+                    if (greetingDoneTimer) clearTimeout(greetingDoneTimer);
+                    greetingDoneTimer = setTimeout(function() {
+                        greetingDoneTimer = null;
+                        onGreetingFinished("speech done");
+                    }, remaining);
                 }
                 if (hangupAfterSpeech) scheduleHangup(remaining);
             }
@@ -869,7 +897,11 @@ VoxEngine.addEventListener(AppEvents.Started, async function(e) {
         if (!hangupAfterSpeech || isHangingUp) return;
         var delay = Math.max(0, remainingMs) + HANGUP_TAIL_MS;
         Logger.write("📴 Прощание отзвучит через " + delay + "ms — вешаем трубку");
-        setTimeout(function() { finishHangup("speech done"); }, delay);
+        if (hangupSpeechTimer) clearTimeout(hangupSpeechTimer);
+        hangupSpeechTimer = setTimeout(function() {
+            hangupSpeechTimer = null;
+            finishHangup("speech done");
+        }, delay);
     }
 
     function finishHangup(reason) {

@@ -82,10 +82,18 @@ FORCE_ENCODING = (os.getenv("FISH_TTS_ENCODING") or "").strip().upper()
 # шаг; при 8 кГц PCM16 это ровно 320 байт.
 FRAME_MS = 20
 
-# Сколько тишины от Fish считать концом реплики. MEDIA_STARTED/MEDIA_ENDED
+# Сколько тишины от Fish считать концом куска речи. MEDIA_STARTED/MEDIA_ENDED
 # у Voximplant относятся к медиапотоку целиком, а он у нас живёт весь звонок,
-# поэтому границу реплики сценарию сообщаем сами — служебными сообщениями
-# speech_started / speech_done.
+# поэтому границы звука сценарию сообщаем сами — служебными сообщениями
+# speech_started (пошёл звук) / speech_done (звук от Fish кончился, ещё
+# remaining_ms доигрывает буфер Voximplant).
+#
+# speech_done уходит после КАЖДОЙ паузы Fish, а не один раз на ход: Fish
+# отдаёт длинную реплику кусками, и раньше единственный speech_done (по
+# флагу flush) срабатывал на паузе между кусками, а в настоящем конце ответа
+# его уже не было. Сценарий сам склеивает куски: speech_started снова
+# считает агента говорящим, трубку после прощания кладёт по последнему
+# speech_done.
 #
 # 400 мс оказалось мало: на боевом звонке Fish отдавал одну реплику тремя
 # пачками с паузами больше 400 мс, и прокси рапортовал три конца реплики
@@ -139,21 +147,18 @@ class _FishTTSSession:
         self.started = False
         self.closing = False
 
-        # Учёт опережения реального времени (см. _pump_to_call). Сбрасывается
-        # при barge-in: сценарий чистит буфер Voximplant, и всё, что мы
-        # успели туда отдать, к воспроизведению больше не относится.
-        self.stream_started_at: Optional[float] = None
-        self.queued_ms = 0.0
+        # Когда доиграет буфер Voximplant (time.monotonic()). Каждый кадр
+        # продлевает его на FRAME_MS от max(сейчас, прежний конец): пока поток
+        # стоял, буфер опустел, и новое аудио начинает играть «сейчас».
+        # Раньше опережение считалось от первого кадра звонка, паузы между
+        # репликами копились, и после приветствия remaining_ms почти всегда
+        # был 0, а ограничение LEAD_LIMIT_MS не срабатывало. Сбрасывается при
+        # barge-in: сценарий чистит буфер Voximplant (clearMediaBuffer).
+        self.play_until = 0.0
 
         # Границы реплики (см. UTTERANCE_IDLE_MS).
         self.utterance_active = False
         self.last_audio_at = 0.0
-
-        # Конец реплики привязан к flush, а не к одной лишь тишине от Fish:
-        # флаг взводится каждым flush и гасится первым же speech_done. Иначе
-        # пауза в середине реплики выглядит как её конец, и сценарий получает
-        # несколько speech_done на один ход.
-        self.flush_pending = False
 
         # Поколение соединения с Fish. У Fish нет события отмены синтеза
         # (только start/text/flush/stop), поэтому единственный способ
@@ -280,15 +285,13 @@ class _FishTTSSession:
 
             if frame is None:
                 # Буфер пуст. Если Fish молчит дольше UTTERANCE_IDLE_MS —
-                # реплика закончилась, сообщаем сценарию, сколько аудио ещё
+                # кусок речи закончился, сообщаем сценарию, сколько аудио ещё
                 # доигрывает в буфере Voximplant.
                 if (
                     self.utterance_active
-                    and self.flush_pending
                     and (time.monotonic() - self.last_audio_at) * 1000.0 > UTTERANCE_IDLE_MS
                 ):
                     self.utterance_active = False
-                    self.flush_pending = False
                     await self._send_control("speech_done", {
                         "remaining_ms": max(0, int(self._lead_ms())),
                     })
@@ -312,16 +315,11 @@ class _FishTTSSession:
                 logger.warning(f"[FISH-TTS] Failed to send frame: {e}")
                 return
 
-            if self.stream_started_at is None:
-                self.stream_started_at = time.monotonic()
-            self.queued_ms += FRAME_MS
+            self.play_until = max(self.play_until, time.monotonic()) + FRAME_MS / 1000.0
 
     def _lead_ms(self) -> float:
-        """На сколько миллисекунд отданное аудио опережает реальное время."""
-        if self.stream_started_at is None:
-            return 0.0
-        elapsed_ms = (time.monotonic() - self.stream_started_at) * 1000.0
-        return self.queued_ms - elapsed_ms
+        """Сколько миллисекунд отданного аудио ещё не проиграл Voximplant."""
+        return max(0.0, (self.play_until - time.monotonic()) * 1000.0)
 
     # ------------------------------------------------------------------
     # Сторона Fish Audio
@@ -437,10 +435,6 @@ class _FishTTSSession:
                     self.pending_text.append(text)
 
         elif event == "flush":
-            # Каждый flush переоткрывает окно ожидания конца реплики: ранний
-            # flush первого предложения и финальный flush хода дают один
-            # speech_done — по последнему из них.
-            self.flush_pending = True
             if self.fish is not None:
                 await self.fish.send(msgpack.packb({"event": "flush"}))
 
@@ -458,10 +452,13 @@ class _FishTTSSession:
             # Очередь в Voximplant сценарий гасит сам (clearMediaBuffer),
             # поэтому учёт опережения начинаем заново — иначе следующая
             # реплика простояла бы в throttle из-за уже сброшенного аудио.
-            self.stream_started_at = None
-            self.queued_ms = 0.0
-            self.utterance_active = False
-            self.flush_pending = False
+            self.play_until = 0.0
+            was_active, self.utterance_active = self.utterance_active, False
+            # speech_started мог уже уйти сценарию и прийти после его
+            # stopSpeaking — без закрывающего speech_done сценарий считал бы
+            # агента говорящим до следующей реплики.
+            if was_active:
+                await self._send_control("speech_done", {"remaining_ms": 0})
 
             if old_fish is not None:
                 asyncio.create_task(self._close_socket(old_fish))

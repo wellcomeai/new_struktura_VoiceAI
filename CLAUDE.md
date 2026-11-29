@@ -535,7 +535,16 @@ Responses-клиент VoxEngine не использовать: массив с�
 транскрипт и в историю модели (склеиваются с предыдущей репликой ассистента). Счётчик обнуляет только реплика
 абонента с текстом (`trySubmit`). Страховка `SILENCE_MAX_MS`=60000: столько без текста ASR от абонента и без работы
 модели — прощание и hangup при любом состоянии линии (напр. не пришёл `speech_done`). Переспрос можно перебить.
-`SILENCE_PROMPT_MS = 0` — выключить. Бэкенд не менялся. Тесты: `node voximplant_scenarios/test_outbound_fish.js`,
+`SILENCE_PROMPT_MS = 0` — выключить.
+**Конец речи агента** (`backend/websockets/handler_fish_tts.py`): `remaining_ms` считался от первого кадра звонка —
+паузы между репликами копились, после приветствия он почти всегда был 0 (и `LEAD_LIMIT_MS` не работал), а единственный
+`speech_done` на ход (флаг flush) срабатывал на паузе между кусками ответа Fish, в конце ответа его уже не было — «Алло,
+вы здесь?» звучало, пока агент ещё говорил. Теперь `play_until` = когда доиграет буфер Voximplant (кадр продлевает его от
+`max(сейчас, прежний конец)`), `speech_done` — после каждой паузы Fish > `UTTERANCE_IDLE_MS`, на barge-in (`clear`) —
+закрывающий `speech_done` с 0. Сценарии: `speech_started` снова ставит «агент говорит» (`agentTextPending`) и отменяет
+`hangupSpeechTimer` / `greetingDoneTimer` прошлого куска. Деплоить бэкенд раньше сценариев (старые сценарии с новым
+прокси просто получают честный остаток). `test_fish_proxy.py` (`test_single_speech_done_per_turn`,
+`test_no_speech_done_without_flush`) проверяет прежнее поведение и не обновлён. Тесты сценариев: `node voximplant_scenarios/test_outbound_fish.js`,
 `node voximplant_scenarios/test_inbound_fish.js` (запускает и `test_inbound_fish_silence.js`).
 
 ## Каскад на прокси модели и Silero (ветка 0110-contact)
