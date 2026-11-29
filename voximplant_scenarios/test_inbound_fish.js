@@ -516,4 +516,6 @@ const userItems = (req) => req.messages.filter((i) => i.role === "user").map((i)
     console.log("\nвсе проверки inbound_fish пройдены\n");
     require("child_process").execFileSync(process.execPath,
         [require("path").join(__dirname, "test_inbound_fish_proxy.js")], { stdio: "inherit" });
+    require("child_process").execFileSync(process.execPath,
+        [require("path").join(__dirname, "test_inbound_fish_silence.js")], { stdio: "inherit" });
 })();

@@ -90,7 +90,11 @@ function makeSandbox(customData, opts) {
     };
     sandbox.global = sandbox;
     vm.createContext(sandbox);
-    const source = fs.readFileSync(path.join(__dirname, "outbound_fish.js"), "utf8");
+    let source = fs.readFileSync(path.join(__dirname, "outbound_fish.js"), "utf8");
+    // Тишину в трубке ускоряем: 5 с реального времени в тесте не ждём.
+    const silenceMs = (opts && opts.silenceMs) || 60000;
+    source = source.replace(/var SILENCE_PROMPT_MS = \d+;/, "var SILENCE_PROMPT_MS = " + silenceMs + ";")
+                   .replace(/var SILENCE_TICK_MS\s*=\s*\d+;/, "var SILENCE_TICK_MS = 20;");
     if (!/var LLM_TRANSPORT\s*=\s*"proxy"/.test(source)) throw new Error("в сценарии LLM_TRANSPORT не \"proxy\"");
     vm.runInContext(source, sandbox, { filename: "outbound_fish.js" });
     return st;
@@ -242,9 +246,82 @@ async function failFlow() {
     console.log("✅ модель недоступна: звонок не совершается");
 }
 
+async function silenceFlow() {
+    // SILENCE_PROMPT_MS = 300 вместо 5000.
+    st = makeSandbox(JSON.stringify({ phone_number: "+79990000000", assistant_id: ID,
+                                      mute_duration_ms: 100, custom_greeting: GREETING }), { silenceMs: 300 });
+    const done = st.appHandlers.Started({ sessionId: "sess-out-3" });
+    await tick(10);
+    llm().fire("WebSocket.Open");
+    await done;
+    reply(1, "Да.");                                      // прогрев
+    st.tts.fire("WebSocket.Open");
+    st.call.fire("Connected");
+    await tick(160);                                      // мьют прошёл, аудио подключено
+    const prompts = () => ttsTexts().filter((t) => t.indexOf("Алло") === 0);
+
+    // Пока звучит приветствие (speech_done не пришёл) — не переспрашиваем.
+    await tick(500);
+    assert(prompts().length === 0, "«алло» во время приветствия");
+    speechDone(0);
+    await tick(450);
+    assert(prompts().length === 1 && prompts()[0] === "Алло, вы здесь?", "нет первого переспроса после тишины");
+    assert(st.logs.some((l) => l.indexOf("[SILENCE]") !== -1), "переспрос не залогирован");
+    assert(requests().length === 1, "переспрос ушёл через модель");
+
+    // Абонент ответил — счётчик переспросов обнуляется. Пока модель думает — тишину не считаем.
+    st.vad.fire("Silero.VAD.Result", { speechStartAt: 1 });
+    st.asr.fire("ASR.InterimResult", { text: "да я тут" });
+    st.vad.fire("Silero.VAD.Result", { speechEndAt: 2 });
+    await tick(100);
+    const req = lastReq();
+    assert(req.id === 2, "ответ абонента не ушёл модели");
+    const msgs = req.payload.messages;
+    assert(msgs[msgs.length - 2].role === "assistant" &&
+           msgs[msgs.length - 2].content === GREETING + " Алло, вы здесь?",
+           "переспрос не склеен с репликой агента в истории: " + JSON.stringify(msgs.slice(-3)));
+    await tick(500);
+    assert(prompts().length === 1, "«алло», пока модель готовит ответ");
+    reply(2, "Отлично, тогда продолжим.");
+    await tick(500);
+    assert(prompts().length === 1, "«алло», пока ответ агента ещё звучит");
+    speechDone(0);
+    await tick(450);
+    assert(prompts().length === 2 && prompts()[1] === "Алло, вы здесь?", "после ответа абонента счётчик не обнулился");
+
+    // Второй переспрос — через 5 с после конца первого.
+    await tick(450);
+    assert(prompts().length === 2, "второй переспрос до конца первого");
+    speechDone(0);
+    await tick(450);
+    assert(prompts()[2] === "Алло, вы меня слышите?", "нет второго переспроса");
+    speechDone(0);
+
+    // Шум без текста перезапускает отсчёт, но счётчик не обнуляет.
+    st.vad.fire("Silero.VAD.Result", { speechStartAt: 3 });
+    st.vad.fire("Silero.VAD.Result", { speechEndAt: 4 });
+    await tick(1000);                                     // EMPTY_TEXT_WAIT_MS — ждём, что это шум
+    assert(!ttsTexts().some((t) => t.indexOf("не слышно") !== -1), "прощание сразу после шума");
+    await tick(450);
+    assert(ttsTexts().slice(-1)[0] === "К сожалению, вас не слышно. До свидания!", "нет прощания по тишине: " +
+           JSON.stringify(ttsTexts()));
+    assert(prompts().length === 3, "после шума переспросы начались заново");
+    assert(!st.call.hungup, "трубка положена до конца прощания");
+    speechDone(0);
+    await tick(400);
+    assert(st.call.hungup, "трубка не положена после прощания по тишине");
+    st.call.fire("Disconnected", { cost: 1, duration: 20 });
+    await tick(600);
+    const stats = st.logs.find((l) => l.indexOf("===TURN_STATS===") === 0);
+    assert(stats && stats.indexOf('"silencePrompts":3') !== -1 && stats.indexOf('"silenceHangup":true') !== -1,
+           "статистика тишины: " + stats);
+    console.log("✅ тишина: «алло» ×2 через 5 с после конца звука, ответ обнуляет счётчик, шум — нет, прощание и hangup");
+}
+
 (async () => {
     await mainFlow();
     await failFlow();
+    await silenceFlow();
     if (process.env.DUMP_LOG) st.logs.forEach((l) => console.log("   " + l));
     console.log("\nвсе проверки outbound_fish пройдены");
     process.exit(0);

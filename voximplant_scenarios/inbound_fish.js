@@ -3,8 +3,14 @@ require(Modules.Silero);
 require(Modules.OpenAI);
 
 /*
- * Voximplant INBOUND Fish Script v2.0 — full cascade
+ * Voximplant INBOUND Fish Script v2.1 — full cascade
  * ====================================================================
+ * v2.1 — тишина в трубке: агент договорил (speech_done), абонент молчит
+ * SILENCE_PROMPT_MS (5 с) → «Алло, вы здесь?», ещё 5 с после конца
+ * переспроса → «Алло, вы меня слышите?», ещё 5 с → короткое прощание и
+ * hangup. Ответ абонента обнуляет счётчик, шум без текста — нет. Блок
+ * «ТИШИНА В ТРУБКЕ» одинаковый во входящем и исходящем.
+ *
  * Архитектура (ASR → LLM → TTS, каждое звено своё):
  *
  *   звонок ─┬─► ASR Voximplant (Yandex v2 / Deepgram, interim) ── текст
@@ -71,6 +77,12 @@ var LLM_FAIL_MAX     = 2;              // неудачных ходов подр
 var LLM_RETRY_DELAY_MS = 300;          // пауза перед повтором хода после ошибки
 var LLM_STUCK_MS     = 20000;          // ответ не закрылся за это время — сброс
 var LLM_PROXY_OPEN_MS = 5000;          // ждать открытия сокета к прокси модели
+var SILENCE_PROMPT_MS = 5000;          // тишина в трубке до «Алло, вы здесь?», между переспросами и до прощания; 0 — выключено
+var SILENCE_TICK_MS  = 200;            // шаг проверки тишины
+var SILENCE_PROMPTS  = { ru: ["Алло, вы здесь?", "Алло, вы меня слышите?"],
+                         en: ["Hello, are you there?", "Hello, can you hear me?"] };
+var SILENCE_FAREWELL = { ru: "К сожалению, вас не слышно. До свидания!",
+                         en: "Sorry, I can't hear you. Goodbye!" };
 
 // ============================================================================
 // ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДЛЯ БИЛЛИНГА
@@ -85,7 +97,7 @@ var record_cost = 0;
 VoxEngine.addEventListener(AppEvents.Started, function(e) {
     call_session_history_id = e.sessionId;
     Logger.write("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    Logger.write("🚀 APP STARTED (INBOUND Fish v2.0 cascade)");
+    Logger.write("🚀 APP STARTED (INBOUND Fish v2.1 cascade)");
     Logger.write("🔑 Session History ID: " + call_session_history_id);
     Logger.write("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 });
@@ -165,9 +177,15 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     var hangupAfterSpeech = false;
     var hangupGuardTimer = null;
 
+    // ── Тишина в трубке ─────────────────────────────────────────────────────
+    var silenceTimer = null;     // тикер проверки тишины
+    var silenceSince = 0;        // с какого момента на линии тишина (0 — сейчас не тишина)
+    var silencePrompts = 0;      // переспросов подряд без ответа абонента
+    var audioLinked = false;     // аудио абонента подключено к ASR/VAD
+
     // ── Метрики ─────────────────────────────────────────────────────────────
     var mVadStop = 0, mReqSent = 0, mFirstDelta = 0, mFirstText = 0;
-    var stats = { turns: 0, bargeIns: 0, retracts: 0, corrections: 0, dropped: 0,
+    var stats = { turns: 0, bargeIns: 0, retracts: 0, corrections: 0, dropped: 0, silencePrompts: 0, silenceHangup: false,
                   inputTokens: 0, cachedTokens: 0, outputTokens: 0 };
 
     // ── Структурированный диалог ────────────────────────────────────────────
@@ -190,7 +208,7 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     var LOG_URL = "https://voicyfy.ru/api/voximplant/log";
 
     Logger.write("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    Logger.write("📞 INBOUND CALL (Fish v2.0 cascade)");
+    Logger.write("📞 INBOUND CALL (Fish v2.1 cascade)");
     Logger.write("   From: " + caller_number);
     Logger.write("   To: " + called_number);
     Logger.write("   Call ID: " + call_id);
@@ -269,6 +287,7 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
         disarmWatchdog();
         if (hangupGuardTimer) { clearTimeout(hangupGuardTimer); hangupGuardTimer = null; }
         clearTurnTimers();
+        stopSilenceWatch();
         if (llmStuckTimer) { clearTimeout(llmStuckTimer); llmStuckTimer = null; }
 
         if (llm) { try { llm.close(); } catch (err) {} }
@@ -1404,6 +1423,8 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
         turnInterim = "";
         retractedText = "";
         stats.turns++;
+        silencePrompts = 0;               // абонент ответил — переспросы считаем заново
+        silenceSince = 0;
 
         Logger.write("👤 USER: \"" + text + "\"");
         var item = { role: "user", content: text };
@@ -1488,6 +1509,96 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
         turnInterim = "";
         // Финал пришёл, пока ждали текст после тишины — отправляем сразу.
         if (!userSpeaking && submitTimer) scheduleSubmit(0);
+    }
+
+    // =========================================================================
+    // ТИШИНА В ТРУБКЕ: «Алло, вы здесь?» → «Алло, вы меня слышите?» → прощание
+    // =========================================================================
+    // Встроенного события «на линии тишина» у звонка нет, поэтому тишину
+    // считаем сами раз в SILENCE_TICK_MS. Тишина — это когда агент доиграл звук
+    // (speech_done + remaining_ms, а не момент отправки текста), абонент не
+    // говорит по VAD, у ASR нет текста, модель ничего не готовит и функции не
+    // выполняются: пока ищем в базе знаний, «алло» не звучит.
+    // Каждые SILENCE_PROMPT_MS такой тишины — следующий переспрос (фиксированной
+    // фразой прямо в Fish, без модели), после последнего — прощание и hangup.
+    // Счётчик переспросов обнуляет только настоящая реплика абонента (trySubmit
+    // с текстом). Шум без текста (дыхание, телевизор) лишь перезапускает отсчёт
+    // 5 с, иначе фон держал бы звонок бесконечно.
+    function silenceTexts() {
+        var lang = (CONFIG && CONFIG.language || "ru").toLowerCase().indexOf("en") === 0 ? "en" : "ru";
+        return { prompts: SILENCE_PROMPTS[lang], farewell: SILENCE_FAREWELL[lang] };
+    }
+
+    function lineIsSilent() {
+        return callAnswered && audioLinked && !isHangingUp && !hangupAfterSpeech && !llmFailedHard &&
+            !userSpeaking && !submitTimer && !llmBusy && !llmPending && !needsFollowUp &&
+            toolsInFlight === 0 && !isAgentAudible() && !currentTurnText();
+    }
+
+    function startSilenceWatch() {
+        if (silenceTimer || SILENCE_PROMPT_MS <= 0 || isHangingUp) return;
+        silenceTimer = setTimeout(silenceTick, SILENCE_TICK_MS);
+    }
+
+    function stopSilenceWatch() {
+        if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+    }
+
+    function silenceTick() {
+        silenceTimer = null;
+        if (isHangingUp || hangupAfterSpeech) return;   // прощаемся — дальше не следим
+        // Текст ASR пришёл, когда VAD уже признал сегмент шумом: отправить его
+        // некому, а без этого он навсегда держал бы линию «не тихой».
+        if (!userSpeaking && !submitTimer && currentTurnText() && audioLinked && !isAgentAudible() && !llmBusy) {
+            Logger.write("[SILENCE] текст ASR без реплики VAD — отправляем как реплику");
+            submitWaitStarted = Date.now();
+            scheduleSubmit(0);
+        }
+        if (!lineIsSilent()) {
+            silenceSince = 0;
+        } else if (!silenceSince) {
+            silenceSince = Date.now();
+        } else if (Date.now() - silenceSince >= SILENCE_PROMPT_MS) {
+            silenceSince = 0;
+            onLineSilent();
+        }
+        startSilenceWatch();
+    }
+
+    function onLineSilent() {
+        var t = silenceTexts();
+        if (silencePrompts < t.prompts.length) {
+            var phrase = t.prompts[silencePrompts];
+            silencePrompts++;
+            stats.silencePrompts++;
+            Logger.write("[SILENCE] 🤫 " + SILENCE_PROMPT_MS + "ms тишины — переспрос " +
+                silencePrompts + "/" + t.prompts.length + ": \"" + phrase + "\"");
+            saySilencePhrase(phrase);
+            return;
+        }
+        Logger.write("[SILENCE] 📴 абонент молчит после " + silencePrompts +
+            " переспросов — прощаемся и кладём трубку");
+        stats.silenceHangup = true;
+        hangupAfterSpeech = true;
+        saySilencePhrase(t.farewell);
+        hangupGuardTimer = setTimeout(function() { finishHangup("guard timeout"); }, HANGUP_GUARD_MS);
+    }
+
+    // Фраза идёт и в историю модели: когда абонент вернётся, модель увидит,
+    // что был перерыв. Подряд две реплики assistant склеиваем в одну — не все
+    // модели принимают их отдельными сообщениями.
+    function saySilencePhrase(phrase) {
+        isInterrupted = false;
+        resetTurnState();
+        turnFullText = phrase;
+        var last = history[history.length - 1];
+        if (last && last.role === "assistant" && !last.tool_calls && typeof last.content === "string") {
+            last.content = (last.content + " " + phrase).trim();
+        } else {
+            history.push({ role: "assistant", content: phrase });
+        }
+        logDialog("assistant", phrase);
+        speak(phrase, true);
     }
 
     function asrOptions() {
@@ -1619,14 +1730,17 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
 
     call.sendMediaTo(asr);
     call.sendMediaTo(vad);
+    audioLinked = true;
     Logger.write("[Call] call → ASR (" + ASR_PROVIDER + ") + VAD connected");
 
     startGreeting();
+    startSilenceWatch();
 
     Logger.write("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    Logger.write("🎉 READY FOR CONVERSATION (Fish v2.0 cascade)");
+    Logger.write("🎉 READY FOR CONVERSATION (Fish v2.1 cascade)");
     Logger.write("   🔑 Session: " + call_session_history_id);
     Logger.write("   👂 ASR: " + ASR_PROVIDER + " → 🧠 " + LLM_MODEL + " → 🐟 Fish " + CONFIG.fish_model);
     Logger.write("   🎧 VAD silence: " + VAD_SILENCE_MS + "ms");
+    Logger.write("   🤫 Тишина в трубке: переспрос каждые " + SILENCE_PROMPT_MS + "ms, после 2 — прощание");
     Logger.write("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 });

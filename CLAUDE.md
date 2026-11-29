@@ -521,6 +521,20 @@ Responses-клиент VoxEngine не использовать: массив с�
 (ответ на реплику поверх него встаёт в очередь синтеза), описание `hangup_call` усилено. Тест —
 `node voximplant_scenarios/test_outbound_fish.js`. Первый flush в Fish режется строго по знаку препинания (от 18 символов). Тест: `node voximplant_scenarios/test_inbound_fish.js` (запускает и `test_inbound_fish_proxy.js`), бэкенд прокси — `python test_llm_proxy.py`. Подробности — README сценариев.
 
+## Fish: переспрос при тишине в трубке (ветка 2911-2026)
+
+`inbound_fish.js` / `outbound_fish.js` v2.1, блок «ТИШИНА В ТРУБКЕ» (одинаковый в обоих). Встроенного события
+тишины у звонка Voximplant нет — сценарий раз в `SILENCE_TICK_MS` проверяет `lineIsSilent()`: агент доиграл звук
+(`speech_done` + `remaining_ms`), VAD не слышит речь, у ASR нет текста, модель и функции ничего не делают, не
+прощаемся (в исходящем ещё — приветствие отзвучало, мьют кончился). `SILENCE_PROMPT_MS`=5000 такой тишины →
+«Алло, вы здесь?», ещё 5 с после конца переспроса → «Алло, вы меня слышите?», ещё 5 с → «К сожалению, вас не
+слышно. До свидания!» и hangup через `finishHangup` (прощание не перебивается). Фразы фиксированные
+(`SILENCE_PROMPTS` / `SILENCE_FAREWELL`, ru/en по `CONFIG.language`), идут прямо в Fish без модели, пишутся в
+транскрипт и в историю модели (склеиваются с предыдущей репликой ассистента). Счётчик обнуляет только реплика
+абонента с текстом (`trySubmit`); шум без текста лишь перезапускает отсчёт. Переспрос можно перебить.
+`SILENCE_PROMPT_MS = 0` — выключить. Бэкенд не менялся. Тесты: `node voximplant_scenarios/test_outbound_fish.js`,
+`node voximplant_scenarios/test_inbound_fish.js` (запускает и `test_inbound_fish_silence.js`).
+
 ## Каскад на прокси модели и Silero (ветка 0110-contact)
 
 `voximplant_scenarios/inbound_cascade.js` / `outbound_cascade.js` v4.0 переведены на схему Fish v2.0:
