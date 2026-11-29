@@ -94,7 +94,9 @@ function makeSandbox(customData, opts) {
     // Тишину в трубке ускоряем: 5 с реального времени в тесте не ждём.
     const silenceMs = (opts && opts.silenceMs) || 60000;
     source = source.replace(/var SILENCE_PROMPT_MS = \d+;/, "var SILENCE_PROMPT_MS = " + silenceMs + ";")
-                   .replace(/var SILENCE_TICK_MS\s*=\s*\d+;/, "var SILENCE_TICK_MS = 20;");
+                   .replace(/var SILENCE_TICK_MS\s*=\s*\d+;/, "var SILENCE_TICK_MS = 20;")
+                   .replace(/var SILENCE_NOISE_HOLD_MS = \d+;/, "var SILENCE_NOISE_HOLD_MS = " + ((opts && opts.noiseHoldMs) || 2000) + ";")
+                   .replace(/var SILENCE_MAX_MS\s*=\s*\d+;/, "var SILENCE_MAX_MS = " + ((opts && opts.maxMs) || 600000) + ";");
     if (!/var LLM_TRANSPORT\s*=\s*"proxy"/.test(source)) throw new Error("в сценарии LLM_TRANSPORT не \"proxy\"");
     vm.runInContext(source, sandbox, { filename: "outbound_fish.js" });
     return st;
@@ -318,10 +320,63 @@ async function silenceFlow() {
     console.log("✅ тишина: «алло» ×2 через 5 с после конца звука, ответ обнуляет счётчик, шум — нет, прощание и hangup");
 }
 
+async function startAnswered(sessionId, opts) {
+    st = makeSandbox(JSON.stringify({ phone_number: "+79990000000", assistant_id: ID,
+                                      mute_duration_ms: 100, custom_greeting: GREETING }), opts);
+    const done = st.appHandlers.Started({ sessionId });
+    await tick(10);
+    llm().fire("WebSocket.Open");
+    await done;
+    reply(1, "Да.");
+    st.tts.fire("WebSocket.Open");
+    st.call.fire("Connected");
+    await tick(160);
+}
+const FAREWELL = "К сожалению, вас не слышно. До свидания!";
+
+async function noiseFlow() {
+    // Сплошной шум: VAD слышит «речь» без конца, текста от ASR нет.
+    await startAnswered("sess-out-4", { silenceMs: 300, noiseHoldMs: 150 });
+    speechDone(0);
+    await tick(10);
+    st.vad.fire("Silero.VAD.Result", { speechStartAt: 1 });   // и не заканчивается
+    await tick(200);
+    assert(!ttsTexts().some((t) => t.indexOf("Алло") === 0), "«алло» раньше, чем пауза на шум + тишина");
+    await tick(450);
+    assert(ttsTexts().slice(-1)[0] === "Алло, вы здесь?", "шум удержал отсчёт: " + JSON.stringify(ttsTexts()));
+    speechDone(0);
+    await tick(650);
+    assert(ttsTexts().slice(-1)[0] === "Алло, вы меня слышите?", "нет второго переспроса при шуме");
+    speechDone(0);
+    await tick(650);
+    assert(ttsTexts().slice(-1)[0] === FAREWELL, "нет прощания при шуме");
+    speechDone(0);
+    await tick(400);
+    assert(st.call.hungup, "при сплошном шуме трубка не положена");
+    console.log("✅ сплошной шум: пауза ≤ SILENCE_NOISE_HOLD_MS, дальше «алло» ×2 и hangup");
+}
+
+async function capFlow() {
+    // speech_done по приветствию не приходит — линия «занята» навсегда.
+    // Страховка SILENCE_MAX_MS без слов абонента всё равно прощается.
+    await startAnswered("sess-out-5", { silenceMs: 300, maxMs: 1200 });
+    await tick(800);
+    assert(!ttsTexts().some((t) => t.indexOf("Алло") === 0 || t === FAREWELL), "переспрос при занятой линии");
+    await tick(600);
+    assert(ttsTexts().slice(-1)[0] === FAREWELL, "страховка SILENCE_MAX_MS не сработала: " + JSON.stringify(ttsTexts()));
+    assert(st.logs.some((l) => l.indexOf("без единого слова") !== -1), "страховка не залогирована");
+    speechDone(0);
+    await tick(400);
+    assert(st.call.hungup, "после прощания по страховке трубка не положена");
+    console.log("✅ страховка: SILENCE_MAX_MS без слов абонента — прощание и hangup");
+}
+
 (async () => {
     await mainFlow();
     await failFlow();
     await silenceFlow();
+    await noiseFlow();
+    await capFlow();
     if (process.env.DUMP_LOG) st.logs.forEach((l) => console.log("   " + l));
     console.log("\nвсе проверки outbound_fish пройдены");
     process.exit(0);

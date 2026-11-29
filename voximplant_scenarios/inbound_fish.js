@@ -8,8 +8,10 @@ require(Modules.OpenAI);
  * v2.1 — тишина в трубке: агент договорил (speech_done), абонент молчит
  * SILENCE_PROMPT_MS (5 с) → «Алло, вы здесь?», ещё 5 с после конца
  * переспроса → «Алло, вы меня слышите?», ещё 5 с → короткое прощание и
- * hangup. Ответ абонента обнуляет счётчик, шум без текста — нет. Блок
- * «ТИШИНА В ТРУБКЕ» одинаковый во входящем и исходящем.
+ * hangup. Молчание — нет СЛОВ от абонента: звук без текста ASR (шум)
+ * держит отсчёт не дольше 2 с. Ответ абонента обнуляет счётчик. Страховка —
+ * 60 с без слов абонента и работы модели → прощание. Блок «ТИШИНА В ТРУБКЕ»
+ * одинаковый во входящем и исходящем.
  *
  * Архитектура (ASR → LLM → TTS, каждое звено своё):
  *
@@ -79,6 +81,8 @@ var LLM_STUCK_MS     = 20000;          // ответ не закрылся за 
 var LLM_PROXY_OPEN_MS = 5000;          // ждать открытия сокета к прокси модели
 var SILENCE_PROMPT_MS = 5000;          // тишина в трубке до «Алло, вы здесь?», между переспросами и до прощания; 0 — выключено
 var SILENCE_TICK_MS  = 200;            // шаг проверки тишины
+var SILENCE_NOISE_HOLD_MS = 2000;      // звук без текста ASR держит отсчёт не дольше (дальше — шум)
+var SILENCE_MAX_MS   = 60000;          // ни одного слова от абонента столько — прощаемся в любом случае
 var SILENCE_PROMPTS  = { ru: ["Алло, вы здесь?", "Алло, вы меня слышите?"],
                          en: ["Hello, are you there?", "Hello, can you hear me?"] };
 var SILENCE_FAREWELL = { ru: "К сожалению, вас не слышно. До свидания!",
@@ -179,7 +183,11 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
 
     // ── Тишина в трубке ─────────────────────────────────────────────────────
     var silenceTimer = null;     // тикер проверки тишины
-    var silenceSince = 0;        // с какого момента на линии тишина (0 — сейчас не тишина)
+    var silenceMs = 0;           // накоплено тишины в текущем окне
+    var silenceLastTick = 0;
+    var noiseSince = 0;          // с какого момента в окне звук без текста (0 — не было)
+    var lastUserTextAt = 0;      // последний текст ASR от абонента (для SILENCE_MAX_MS)
+    var lastAgentWorkAt = 0;     // последний раз, когда модель/функции работали (для SILENCE_MAX_MS)
     var silencePrompts = 0;      // переспросов подряд без ответа абонента
     var audioLinked = false;     // аудио абонента подключено к ASR/VAD
 
@@ -1424,7 +1432,7 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
         retractedText = "";
         stats.turns++;
         silencePrompts = 0;               // абонент ответил — переспросы считаем заново
-        silenceSince = 0;
+        silenceMs = 0;
 
         Logger.write("👤 USER: \"" + text + "\"");
         var item = { role: "user", content: text };
@@ -1496,6 +1504,7 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     }
 
     function onAsrInterim(text) {
+        lastUserTextAt = Date.now();
         if (correctSubmitted(text, false)) return;
         turnInterim = stripSubmittedPrefix(stripRetracted(text, false));
         // Настоящее перебивание: агент звучит, а от абонента уже пошёл текст.
@@ -1503,6 +1512,7 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     }
 
     function onAsrResult(text) {
+        lastUserTextAt = Date.now();
         if (correctSubmitted(text, true)) { turnInterim = ""; return; }
         text = stripSubmittedPrefix(stripRetracted(text, true));
         if (text) turnFinal = (turnFinal + " " + text).trim();
@@ -1515,28 +1525,41 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     // ТИШИНА В ТРУБКЕ: «Алло, вы здесь?» → «Алло, вы меня слышите?» → прощание
     // =========================================================================
     // Встроенного события «на линии тишина» у звонка нет, поэтому тишину
-    // считаем сами раз в SILENCE_TICK_MS. Тишина — это когда агент доиграл звук
-    // (speech_done + remaining_ms, а не момент отправки текста), абонент не
-    // говорит по VAD, у ASR нет текста, модель ничего не готовит и функции не
-    // выполняются: пока ищем в базе знаний, «алло» не звучит.
-    // Каждые SILENCE_PROMPT_MS такой тишины — следующий переспрос (фиксированной
-    // фразой прямо в Fish, без модели), после последнего — прощание и hangup.
-    // Счётчик переспросов обнуляет только настоящая реплика абонента (trySubmit
-    // с текстом). Шум без текста (дыхание, телевизор) лишь перезапускает отсчёт
-    // 5 с, иначе фон держал бы звонок бесконечно.
+    // считаем сами раз в SILENCE_TICK_MS. Молчание — это отсутствие СЛОВ от
+    // абонента, а не тишина по VAD: иначе шум (телевизор, улица, кашель раз в
+    // пару секунд) держал бы звонок бесконечно. Состояния линии:
+    //   reset — агент занят (звучит до speech_done + remaining_ms, модель
+    //           готовит ответ, функции выполняются) или от абонента есть текст
+    //           ASR: отсчёт с нуля;
+    //   hold  — звук без текста (VAD слышит речь или ждём текст после неё):
+    //           отсчёт на паузе, но не дольше SILENCE_NOISE_HOLD_MS за окно —
+    //           ASR успевает дать первые слова, если это человек;
+    //   count — остальное, копим тишину.
+    // Каждые SILENCE_PROMPT_MS накопленной тишины — следующий переспрос
+    // (фиксированной фразой прямо в Fish, без модели), после последнего —
+    // прощание и hangup. Счётчик переспросов обнуляет только реплика абонента
+    // с текстом (trySubmit). Страховка: SILENCE_MAX_MS без единого слова от
+    // абонента (и без работы модели) — прощаемся, что бы ни показывало
+    // состояние линии.
     function silenceTexts() {
         var lang = (CONFIG && CONFIG.language || "ru").toLowerCase().indexOf("en") === 0 ? "en" : "ru";
         return { prompts: SILENCE_PROMPTS[lang], farewell: SILENCE_FAREWELL[lang] };
     }
 
-    function lineIsSilent() {
-        return callAnswered && audioLinked && !isHangingUp && !hangupAfterSpeech && !llmFailedHard &&
-            !userSpeaking && !submitTimer && !llmBusy && !llmPending && !needsFollowUp &&
-            toolsInFlight === 0 && !isAgentAudible() && !currentTurnText();
+    function silenceState(now) {
+        if (!callAnswered || !audioLinked || isHangingUp || hangupAfterSpeech || llmFailedHard) return "reset";
+        if (llmBusy || llmPending || needsFollowUp || toolsInFlight > 0 || isAgentAudible()) return "reset";
+        if (currentTurnText()) return "reset";
+        if (userSpeaking || submitTimer) {
+            if (!noiseSince) noiseSince = now;
+            if (now - noiseSince < SILENCE_NOISE_HOLD_MS) return "hold";
+        }
+        return "count";
     }
 
     function startSilenceWatch() {
         if (silenceTimer || SILENCE_PROMPT_MS <= 0 || isHangingUp) return;
+        if (!lastUserTextAt) lastUserTextAt = Date.now();   // отсчёт страховки — с подключения аудио
         silenceTimer = setTimeout(silenceTick, SILENCE_TICK_MS);
     }
 
@@ -1547,19 +1570,35 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
     function silenceTick() {
         silenceTimer = null;
         if (isHangingUp || hangupAfterSpeech) return;   // прощаемся — дальше не следим
+        var now = Date.now();
+        var dt = silenceLastTick ? now - silenceLastTick : 0;
+        silenceLastTick = now;
+
         // Текст ASR пришёл, когда VAD уже признал сегмент шумом: отправить его
-        // некому, а без этого он навсегда держал бы линию «не тихой».
+        // некому, а без этого он навсегда держал бы линию в reset.
         if (!userSpeaking && !submitTimer && currentTurnText() && audioLinked && !isAgentAudible() && !llmBusy) {
             Logger.write("[SILENCE] текст ASR без реплики VAD — отправляем как реплику");
-            submitWaitStarted = Date.now();
+            submitWaitStarted = now;
             scheduleSubmit(0);
         }
-        if (!lineIsSilent()) {
-            silenceSince = 0;
-        } else if (!silenceSince) {
-            silenceSince = Date.now();
-        } else if (Date.now() - silenceSince >= SILENCE_PROMPT_MS) {
-            silenceSince = 0;
+
+        if (llmBusy || llmPending || needsFollowUp || toolsInFlight > 0) lastAgentWorkAt = now;
+        if (audioLinked && now - Math.max(lastUserTextAt, lastAgentWorkAt) >= SILENCE_MAX_MS) {
+            Logger.write("[SILENCE] 📴 " + SILENCE_MAX_MS + "ms без единого слова от абонента — прощаемся");
+            sayFarewellOnSilence();
+            return;
+        }
+
+        var state = silenceState(now);
+        if (state === "reset") {
+            silenceMs = 0;
+            noiseSince = 0;
+        } else if (state === "count") {
+            silenceMs += dt;
+        }
+        if (silenceMs >= SILENCE_PROMPT_MS) {
+            silenceMs = 0;
+            noiseSince = 0;
             onLineSilent();
         }
         startSilenceWatch();
@@ -1578,9 +1617,18 @@ VoxEngine.addEventListener(AppEvents.CallAlerting, async function(e) {
         }
         Logger.write("[SILENCE] 📴 абонент молчит после " + silencePrompts +
             " переспросов — прощаемся и кладём трубку");
+        sayFarewellOnSilence();
+    }
+
+    function sayFarewellOnSilence() {
+        if (hangupAfterSpeech || isHangingUp) return;
+        stopSilenceWatch();
+        if (llmBusy) discardResponse();
+        llmPending = false;
+        needsFollowUp = false;
         stats.silenceHangup = true;
         hangupAfterSpeech = true;
-        saySilencePhrase(t.farewell);
+        saySilencePhrase(silenceTexts().farewell);
         hangupGuardTimer = setTimeout(function() { finishHangup("guard timeout"); }, HANGUP_GUARD_MS);
     }
 
