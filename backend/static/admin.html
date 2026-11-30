@@ -2110,7 +2110,7 @@
               <button class="btn btn-warning" id="reset-password-btn">
                 <i class="fas fa-key"></i> Сбросить пароль
               </button>
-              <button class="btn btn-outline" id="individual-verification-btn" title="Разрешить подать анкету физлица, даже когда новые заявки физлиц закрыты">
+              <button class="btn btn-outline" id="individual-verification-btn" title="Сразу сделать клиента верифицированным физлицом — без анкеты и документов">
                 <i class="fas fa-id-card"></i> <span>Выдать верификацию физлица</span>
               </button>
               <button class="btn btn-outline" id="reset-onboarding-btn" title="Вернуть пользователя в сценарий «создай ассистента → позвони ему»">
@@ -2949,9 +2949,14 @@
 
               <div class="section-item">
                 <div class="item-label">Верификация физлица</div>
-                <div class="item-value">${user.individual_verification_allowed
-                  ? '<span class="status-badge status-active">Доступ выдан</span>'
-                  : 'Как у всех'}</div>
+                <div class="item-value">${(() => {
+                  const iv = user.individual_verification;
+                  if (!iv) return 'Не проходил';
+                  const labels = { approved: 'Пройдена', submitted: 'Заявка на проверке', needs_revision: 'На доработке', rejected: 'Отклонена' };
+                  const cls = iv.status === 'approved' ? 'status-active' : (iv.status === 'rejected' ? 'status-expired' : 'status-trial');
+                  const how = iv.status === 'approved' ? (iv.without_documents ? ' · выдана без анкеты' : ' · по анкете') : '';
+                  return `<span class="status-badge ${cls}">${labels[iv.status] || iv.status}</span>${how}`;
+                })()}</div>
               </div>
             </div>
             
@@ -3581,7 +3586,8 @@
           ui.switchTab('user-details');
 
           ui.renderUserDetails(userData);
-          renderIndividualVerificationBtn(!!(userData.user && userData.user.individual_verification_allowed));
+          const iv = userData.user && userData.user.individual_verification;
+          renderIndividualVerificationBtn(!!(iv && iv.status === 'approved'));
 
           // Аналитика Voicyfy Agent (не ломаем страницу, если эндпоинт недоступен)
           ui.hideUserAgentUsage();
@@ -3920,16 +3926,15 @@
         if (!selectedUserId) return;
         const next = !individualVerificationAllowed;
         const q = next
-          ? 'Выдать пользователю верификацию физлица? Он сможет заполнить и отправить анкету, даже если новые заявки физлиц сейчас закрыты.'
-          : 'Забрать доступ к верификации физлица? Уже отправленная заявка останется, новую подать будет нельзя, пока заявки закрыты.';
+          ? 'Выдать пользователю верификацию физлица без анкеты? Документы загружать не нужно: в «Телефонии» сразу появится режим физлица — телефонный баланс и номера Voicyfy. Номера оформляются на ваш аккаунт Voximplant.'
+          : 'Забрать верификацию физлица? Получится, только если у клиента нет номеров Voicyfy и он не подавал анкету с документами.';
         if (!confirm(q)) return;
         const btn = this; btn.disabled = true;
         try {
           const res = await api.setIndividualVerification(selectedUserId, next);
           renderIndividualVerificationBtn(!!res.allowed);
-          let msg = (res && res.message) || 'Готово';
-          if (res && res.allowed && !res.flag_enabled) msg += ' (сейчас заявки физлиц открыты для всех, доступ пригодится, когда их закроют)';
-          ui.showNotification(msg, 'success');
+          ui.showNotification((res && res.message) || 'Готово', 'success');
+          if (res && res.warning) ui.showNotification('Номера Voicyfy клиенту пока не подключены: ' + res.warning, 'warning');
           viewUserDetails(selectedUserId);
         } catch (e) {
           ui.showNotification('Не удалось изменить доступ: ' + (e.message || e), 'error');

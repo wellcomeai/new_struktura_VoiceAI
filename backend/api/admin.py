@@ -435,6 +435,21 @@ def get_all_users(
         )
 
 
+def _individual_verification_view(db: Session, user_id) -> Optional[Dict[str, Any]]:
+    """Заявка физлица для карточки пользователя: статус и выдана ли без анкеты."""
+    try:
+        from backend.models.telephony_verification import TelephonyVerification
+        v = db.query(TelephonyVerification).filter(TelephonyVerification.user_id == user_id).first()
+        if not v:
+            return None
+        return {"status": v.status, "without_documents": not (v.data_key or v.files),
+                "reviewed_by": v.reviewed_by,
+                "reviewed_at": v.reviewed_at.isoformat() if v.reviewed_at else None}
+    except Exception as e:
+        logger.warning(f"individual verification view failed: {e}")
+        return None
+
+
 @router.get("/users/{user_id}", response_model=Dict[str, Any])
 def get_user_details(
     user_id: str = Path(..., description="User ID"),
@@ -540,6 +555,7 @@ def get_user_details(
                 "is_active": user.is_active,
                 "is_admin": user.is_admin,
                 "individual_verification_allowed": bool(getattr(user, "individual_verification_allowed", False)),
+                "individual_verification": _individual_verification_view(db, user.id),
                 "is_trial": user.is_trial,
                 "usage_tokens": user.usage_tokens,
                 "subscription_plan": user.subscription_plan
@@ -1634,42 +1650,78 @@ def admin_reset_onboarding(
 
 
 @router.post("/users/{user_id}/individual-verification", response_model=Dict[str, Any])
-def admin_set_individual_verification_access(
+async def admin_set_individual_verification(
     user_id: str = Path(..., description="User ID"),
     payload: Dict[str, Any] = Body(...),
     current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
 ):
     """
-    Выдать / забрать доступ к верификации физлица (users.individual_verification_allowed).
-    Нужен, пока новые заявки физлиц закрыты флагом INDIVIDUAL_VERIFICATION_DISABLED:
-    пользователь с доступом видит форму анкеты и может её отправить. Уже поданные
-    заявки флаг и так не трогает. Тело: {"allowed": true|false}.
+    Выдать / забрать верификацию физлица без анкеты. Тело: {"allowed": true|false}.
+
+    allowed=true — заявка сразу одобрена (telephony_verification_service.grant_without_documents),
+    заводится hosted-запись: у клиента в «Телефонии» режим физлица (телефонный баланс,
+    номера Voicyfy), документы загружать не нужно; клиенту уходит письмо «верификация
+    пройдена», карточка поданной заявки в боте модерации помечается решённой.
+    allowed=false — снять выданную верификацию (revoke_grant): только без номеров
+    Voicyfy и только если клиент не подавал анкету с документами.
     """
+    import asyncio
+    from backend.db.session import SessionLocal
+    from backend.services import telephony_verification_service as verification
+    from backend.services import verification_bot
+
+    allowed = bool(payload.get("allowed"))
+    reviewer = current_user.email
+
+    def _run():
+        db = SessionLocal()
+        try:
+            user = UserService.get_user_by_id(db, user_id)
+            email = user.email
+            if not allowed:
+                verification.revoke_grant(db, user, reviewer)
+                return {"email": email, "tg": [], "warning": None, "already": False}
+            res = verification.grant_without_documents(db, user, reviewer)
+            if not res["already"]:
+                try:
+                    verification.notify_user(db, res["verification"])
+                except Exception as e:
+                    logger.warning(f"grant: email to {email} failed: {e}")
+            return {"email": email, "tg": res["tg_message_ids"], "warning": res["warning"],
+                    "already": res["already"]}
+        finally:
+            db.close()
+
     try:
-        user = UserService.get_user_by_id(db, user_id)
-        allowed = bool(payload.get("allowed"))
-        user.individual_verification_allowed = allowed
-        db.commit()
-        logger.info(
-            f"Admin {current_user.email} set individual_verification_allowed={allowed} for {user.email}"
-        )
-        return {
-            "success": True,
-            "allowed": allowed,
-            "flag_enabled": bool(settings.INDIVIDUAL_VERIFICATION_DISABLED),
-            "message": (f"Доступ к верификации физлица выдан: {user.email}" if allowed
-                        else f"Доступ к верификации физлица снят: {user.email}"),
-        }
+        out = await asyncio.to_thread(_run)
     except HTTPException:
         raise
+    except verification.VerificationError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
-        db.rollback()
-        logger.error(f"Error setting individual verification access: {str(e)}")
+        logger.error(f"Error setting individual verification: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update individual verification access"
+            detail="Failed to update individual verification"
         )
+
+    if out["tg"]:
+        try:
+            await verification_bot.mark_decided(
+                out["tg"], f"{verification.STATUS_TEXT.get('approved', 'Одобрена')}: "
+                           f"{verification_bot.esc(out['email'])}\n{verification.GRANTED_COMMENT}\n"
+                           f"Решение: {verification_bot.esc(reviewer)}")
+        except Exception as e:
+            logger.warning(f"grant: telegram mark failed: {e}")
+
+    logger.info(f"Admin {reviewer} set individual verification={allowed} for {out['email']}")
+    if not allowed:
+        message = f"Верификация физлица снята: {out['email']}"
+    elif out["already"]:
+        message = f"Верификация физлица уже пройдена: {out['email']}"
+    else:
+        message = f"Верификация физлица выдана: {out['email']}"
+    return {"success": True, "allowed": allowed, "message": message, "warning": out["warning"]}
 
 
 @router.post("/users/{user_id}/reset-password", response_model=Dict[str, Any])

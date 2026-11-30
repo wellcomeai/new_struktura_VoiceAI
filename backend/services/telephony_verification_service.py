@@ -352,6 +352,99 @@ def decide(db: Session, v: TelephonyVerification, action: str, comment: Optional
     return v
 
 
+GRANTED_COMMENT = "Верификация выдана администратором без анкеты"
+
+
+def grant_without_documents(db: Session, user: User, reviewer: str) -> Dict[str, Any]:
+    """
+    Админ выдаёт физлицу верификацию без анкеты и документов (кнопка в карточке
+    пользователя в admin.html). Заявка сразу APPROVED, заводится hosted-запись —
+    у клиента появляется режим физлица: телефонный баланс и номера Voicyfy.
+    Поданная заявка (на проверке / доработке / отклонена) тоже становится
+    одобренной, её документы остаются. Синхронно.
+    Возвращает {"verification", "already", "tg_message_ids", "warning"}.
+    """
+    v = get_for_user(db, user.id)
+    if v and v.status == VerificationStatus.APPROVED:
+        return {"verification": v, "already": True, "tg_message_ids": [], "warning": None}
+
+    warning = None
+    from backend.services.hosted_numbers import ensure_hosted_account, HostedError
+    try:
+        ensure_hosted_account(db, user)
+    except HostedError as e:
+        # Свой верифицированный аккаунт / номера на своём аккаунте / аккаунт
+        # администратора не готов — верификацию всё равно ставим, админ увидит причину.
+        warning = str(e)
+        logger.warning(f"[VERIFY] grant: hosted account for {user.email} not created: {e}")
+
+    entry = {"status": VerificationStatus.APPROVED, "comment": GRANTED_COMMENT,
+             "by": reviewer[:255], "at": _now().isoformat()}
+    tg_ids = []
+    if v is None:
+        v = TelephonyVerification(user_id=user.id, status=VerificationStatus.APPROVED, attempt=1)
+        db.add(v)
+        entry["attempt"] = 1
+        v.history = [entry]
+    else:
+        tg_ids = list(v.tg_message_ids or [])
+        entry["attempt"] = v.attempt
+        v.status = VerificationStatus.APPROVED
+        v.history = list(v.history or []) + [entry]
+    v.reviewer_comment = None
+    v.reviewed_at = _now()
+    v.reviewed_by = reviewer[:255]
+    v.tg_pending = None
+    v.purge_after = None
+    user.individual_verification_allowed = True
+    db.commit()
+    db.refresh(v)
+    logger.info(f"[VERIFY] granted without documents to {user.email} by {reviewer}")
+    return {"verification": v, "already": False, "tg_message_ids": tg_ids, "warning": warning}
+
+
+def revoke_grant(db: Session, user: User, reviewer: str) -> None:
+    """
+    Забрать верификацию, выданную без анкеты. Только пока у клиента нет номеров
+    Voicyfy (иначе их сначала нужно забрать в «Номера физлиц»). Заявка с
+    документами так не снимается — для неё есть «Заявки». Hosted-запись
+    удаляется, а если до неё был собственный неверифицированный аккаунт
+    (hosted_backup) — он восстанавливается. Синхронно; VerificationError при отказе.
+    """
+    from backend.models.voximplant_child import VoximplantChildAccount, VoximplantVerificationStatus
+    v = get_for_user(db, user.id)
+    if v and (v.data_key or v.files):
+        raise VerificationError("Клиент подавал анкету с документами — такую верификацию из карточки не снять",
+                                "has_documents")
+    row = db.query(VoximplantChildAccount).filter(
+        VoximplantChildAccount.user_id == user.id,
+        VoximplantChildAccount.is_hosted.is_(True),
+    ).first()
+    if row and row.phone_numbers:
+        raise VerificationError("У клиента есть номера Voicyfy — сначала заберите их во вкладке «Номера физлиц»",
+                                "has_numbers")
+    if row:
+        backup = dict(row.hosted_backup or {})
+        if backup:
+            status_value = backup.pop("verification_status", None)
+            for field, value in backup.items():
+                setattr(row, field, value)
+            if status_value:
+                try:
+                    row.verification_status = VoximplantVerificationStatus(status_value)
+                except ValueError:
+                    pass
+            row.is_hosted = False
+            row.hosted_backup = None
+        else:
+            db.delete(row)
+    if v:
+        db.delete(v)
+    user.individual_verification_allowed = False
+    db.commit()
+    logger.info(f"[VERIFY] grant revoked for {user.email} by {reviewer}")
+
+
 def notify_user(db: Session, v: TelephonyVerification) -> None:
     """Письмо пользователю о решении (синхронно, best-effort)."""
     user = db.query(User).filter(User.id == v.user_id).first()

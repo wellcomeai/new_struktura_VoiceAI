@@ -939,11 +939,18 @@ Voximplant аккаунта, где идёт звонок (физлица и т�
   `POST /verification` → 403 `individual_verification_disabled`. Закрыто только для тех, у кого заявки
   нет (`_new_individual_blocked`): поданные, на доработке и одобренные физлица (номера, телефонный
   баланс, покупка/продление, бот модерации) работают как раньше. ИП/ООО не затронуты.
-  **Выдать доступ отдельному пользователю (ветка 2911-2026):** админка → карточка пользователя → «Управление
+  **Выдать верификацию физлица без анкеты (ветка 2911-2026):** админка → карточка пользователя → «Управление
   аккаунтом» → «Выдать / Забрать верификацию физлица» → `POST /api/admin/users/{id}/individual-verification`
-  `{allowed}` → `users.individual_verification_allowed` (колонка — `ensure_individual_verification_access_column`
-  в `app.py`). `_new_individual_blocked(v, user)` не блокирует такого пользователя: `/verification` отдаёт
-  `individual_enabled: true`, `POST /verification` принимает анкету. В карточке — строка «Верификация физлица».
+  `{allowed}`. `allowed=true` — `telephony_verification_service.grant_without_documents`: заявка сразу `approved`
+  (новая без `data_key`/`files` или поданная — с её документами), `ensure_hosted_account` (ошибку — `own_verified`,
+  номера на своём аккаунте, нет аккаунта администратора — админ видит предупреждением, верификация всё равно стоит),
+  запись в `history` («выдана администратором без анкеты»), письмо клиенту, карточка в боте модерации помечается
+  решённой. У клиента в «Телефонии» сразу режим физлица (телефонный баланс, номера Voicyfy). `allowed=false` —
+  `revoke_grant`: только без номеров Voicyfy и без поданной анкеты с документами; удаляет заявку и hosted-запись
+  (или восстанавливает прежний свой аккаунт из `hosted_backup`). Карточка пользователя показывает статус
+  (`individual_verification` в `/admin/users/{id}`). `users.individual_verification_allowed` (колонка —
+  `ensure_individual_verification_access_column`) — пометка выдачи; она же открывает подачу анкеты при
+  `INDIVIDUAL_VERIFICATION_DISABLED` (`_new_individual_blocked(v, user)`).
 
 ## Бот уведомлений агента в группах: только по обращению (ветка 1211-2026)
 
