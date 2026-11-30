@@ -79,6 +79,15 @@ def legacy_voice_for(voice) -> str:
 DEFAULT_YANDEX_TEMPERATURE = 0.7
 DEFAULT_YANDEX_MAX_TOKENS = 4096
 
+# Пауза перед ответом (server_vad silence_duration_ms у Realtime API Яндекса):
+# сколько тишины после реплики абонента ждать, прежде чем отвечать. По
+# умолчанию Яндекс ставит 800 мс, наши сценарии с v3.0/v2.0 — 500 мс.
+# Пресеты в кабинете: 300 / 500 / 800 мс; API принимает 200–1500.
+DEFAULT_YANDEX_SILENCE_MS = 500
+YANDEX_SILENCE_PRESETS = (300, 500, 800)
+YANDEX_SILENCE_MIN_MS = 200
+YANDEX_SILENCE_MAX_MS = 1500
+
 
 class YandexAssistantConfig(Base):
     """
@@ -103,6 +112,8 @@ class YandexAssistantConfig(Base):
     # Амплуа голоса (role): например friendly, neutral, strict — опционально
     voice_role = Column(String(50), nullable=True)
     language = Column(String(10), default="ru", nullable=False)
+    # Пауза перед ответом, мс (VAD silence_duration_ms). NULL — DEFAULT_YANDEX_SILENCE_MS.
+    silence_duration_ms = Column(Integer, default=DEFAULT_YANDEX_SILENCE_MS, nullable=True)
 
     # Greeting and logging
     greeting_message = Column(String(500), nullable=True, default="Здравствуйте! Чем я могу вам помочь?")
@@ -151,6 +162,7 @@ class YandexAssistantConfig(Base):
             "model": self.model,
             "voice": self.voice,
             "voice_role": self.voice_role,
+            "silence_duration_ms": self.silence_duration_ms or DEFAULT_YANDEX_SILENCE_MS,
             "language": self.language,
             "greeting_message": self.greeting_message,
             "google_sheet_id": self.google_sheet_id,

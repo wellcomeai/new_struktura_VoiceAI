@@ -33,6 +33,10 @@ from backend.models.yandex_assistant import (
     LIVE_TTS_ROLE_NAMES,
     DEFAULT_LIVE_VOICE,
     live_role_for,
+    DEFAULT_YANDEX_SILENCE_MS,
+    YANDEX_SILENCE_PRESETS,
+    YANDEX_SILENCE_MIN_MS,
+    YANDEX_SILENCE_MAX_MS,
 )
 from backend.core.dependencies import get_current_user, check_assistant_limit
 from backend.services.assistant_limit_service import exclude_agent_owned
@@ -94,6 +98,10 @@ class YandexAssistantCreate(BaseModel):
     model: str = Field(default=DEFAULT_YANDEX_MODEL, description="Yandex Realtime model")
     voice: str = Field(default=DEFAULT_LIVE_VOICE, description="Голос LiveTTS (sofia, vera, irina, sergey, vasily, denis)")
     voice_role: Optional[str] = Field(default=None, description="Амплуа голоса LiveTTS (support, sales, ...); пусто — по умолчанию")
+    silence_duration_ms: int = Field(
+        default=DEFAULT_YANDEX_SILENCE_MS, ge=YANDEX_SILENCE_MIN_MS, le=YANDEX_SILENCE_MAX_MS,
+        description="Пауза перед ответом, мс (VAD): сколько тишины ждать после реплики абонента",
+    )
     language: str = Field(default="ru", description="Language code")
     greeting_message: Optional[str] = Field(
         default="Здравствуйте! Чем я могу вам помочь?",
@@ -114,6 +122,7 @@ class YandexAssistantUpdate(BaseModel):
     model: Optional[str] = None
     voice: Optional[str] = None
     voice_role: Optional[str] = None
+    silence_duration_ms: Optional[int] = Field(None, ge=YANDEX_SILENCE_MIN_MS, le=YANDEX_SILENCE_MAX_MS)
     language: Optional[str] = None
     greeting_message: Optional[str] = Field(None, max_length=500)
     temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
@@ -132,6 +141,7 @@ class YandexAssistantResponse(BaseModel):
     model: str
     voice: str
     voice_role: Optional[str]
+    silence_duration_ms: int = DEFAULT_YANDEX_SILENCE_MS
     language: str
     greeting_message: Optional[str]
     temperature: float
@@ -181,6 +191,7 @@ def assistant_to_response(assistant: YandexAssistantConfig) -> "YandexAssistantR
         model=assistant.model,
         voice=assistant.voice,
         voice_role=live_role_for(assistant.voice, assistant.voice_role),
+        silence_duration_ms=assistant.silence_duration_ms or DEFAULT_YANDEX_SILENCE_MS,
         language=assistant.language,
         greeting_message=assistant.greeting_message,
         temperature=assistant.temperature,
@@ -257,6 +268,11 @@ def get_yandex_options(
             for vid, info in LIVE_TTS_VOICES.items()
         ],
         "legacy_voices": YANDEX_VOICES,
+        # Пауза перед ответом (VAD): пресеты кабинета и допустимый диапазон API
+        "silence_presets": list(YANDEX_SILENCE_PRESETS),
+        "default_silence_ms": DEFAULT_YANDEX_SILENCE_MS,
+        "silence_min_ms": YANDEX_SILENCE_MIN_MS,
+        "silence_max_ms": YANDEX_SILENCE_MAX_MS,
     }
 
 
@@ -410,6 +426,7 @@ def create_yandex_assistant(
             model=assistant_data.model or DEFAULT_YANDEX_MODEL,
             voice=(assistant_data.voice if assistant_data.voice in ALLOWED_VOICES else DEFAULT_LIVE_VOICE),
             voice_role=_clean_voice_role(assistant_data.voice, assistant_data.voice_role),
+            silence_duration_ms=assistant_data.silence_duration_ms,
             language=assistant_data.language or "ru",
             greeting_message=assistant_data.greeting_message,
             temperature=assistant_data.temperature,

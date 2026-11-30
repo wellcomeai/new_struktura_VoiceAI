@@ -103,7 +103,7 @@ from backend.models.voximplant_child import (
 )
 from backend.models.sms_message import SmsMessage
 from backend.models.fish_assistant import DEFAULT_FISH_LLM_MODEL
-from backend.models.yandex_assistant import YANDEX_LIVE_MODEL
+from backend.models.yandex_assistant import YANDEX_LIVE_MODEL, DEFAULT_YANDEX_SILENCE_MS
 from backend.api.grok_assistants import cascade_tts_provider
 from backend.services.voximplant_partner import (
     VoximplantPartnerService,
@@ -544,6 +544,9 @@ class ScenarioConfigResponse(BaseModel):
     # Yandex-specific
     folder_id:         Optional[str] = None
     voice_role:        Optional[str] = None
+    # Пауза перед ответом (server_vad silence_duration_ms); сценарии
+    # inbound_yandex v3.0 / outbound_yandex v2.0 читают её как CONFIG.vad_silence_ms
+    vad_silence_ms:    Optional[int] = None
     # Fish-specific
     fish_voice_id:     Optional[str] = None
     fish_model:        Optional[str] = None
@@ -612,6 +615,9 @@ class OutboundConfigResponse(BaseModel):
     # Yandex-specific
     folder_id:         Optional[str] = None
     voice_role:        Optional[str] = None
+    # Пауза перед ответом (server_vad silence_duration_ms); сценарии
+    # inbound_yandex v3.0 / outbound_yandex v2.0 читают её как CONFIG.vad_silence_ms
+    vad_silence_ms:    Optional[int] = None
     # Fish-specific
     fish_voice_id:     Optional[str] = None
     fish_model:        Optional[str] = None
@@ -3782,6 +3788,10 @@ def get_outbound_config(
             folder_id=folder_id,
             # Амплуа голоса LiveTTS (Яндекс; None — амплуа голоса по умолчанию)
             voice_role=yandex_voice_role if assistant_type == "yandex" else None,
+            vad_silence_ms=(
+                (assistant.silence_duration_ms or DEFAULT_YANDEX_SILENCE_MS)
+                if assistant_type == "yandex" else None
+            ),
             fish_voice_id=assistant.fish_voice_id if assistant_type == "fish" else None,
             fish_model=assistant.fish_model if assistant_type == "fish" else None,
             fish_latency=assistant.fish_latency if assistant_type == "fish" else None,
@@ -6344,6 +6354,10 @@ def get_scenario_config(
             folder_id=folder_id,
             # Амплуа голоса LiveTTS (только входящие Яндекса; None — амплуа голоса по умолчанию)
             voice_role=yandex_voice_role if phone_record.assistant_type == "yandex" else None,
+            vad_silence_ms=(
+                (assistant.silence_duration_ms or DEFAULT_YANDEX_SILENCE_MS)
+                if phone_record.assistant_type == "yandex" else None
+            ),
             fish_voice_id=assistant.fish_voice_id if phone_record.assistant_type == "fish" else None,
             fish_model=assistant.fish_model if phone_record.assistant_type == "fish" else None,
             fish_latency=assistant.fish_latency if phone_record.assistant_type == "fish" else None,

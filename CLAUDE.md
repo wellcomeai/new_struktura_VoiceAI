@@ -1131,6 +1131,14 @@ Alembic (`alembic/env.py`) — тот же `lock_timeout` и `connect_timeout`. 
   идемпотентно; `outbound` создаёт правило `outbound_yandex`, если его нет).
   `/admin/setup-yandex-scenarios` раскатывает оба сценария одним ответом.
 - Промпт сценария дополнен «ПРАВИЛАМИ РЕЧИ» (без эмодзи, markdown и переносов строк): в тесте модель вставляла 😄.
+- **Пауза перед ответом (VAD, ветка 3011-2026).** Realtime API Яндекса принимает `turn_detection`
+  `{type: "server_vad", threshold, silence_duration_ms}` (другого в документации нет: ни semantic VAD, ни ручного
+  режима, ни диапазонов). Своё умолчание Яндекса — 800 мс. Колонка `yandex_assistant_configs.silence_duration_ms`
+  (NULL → `DEFAULT_YANDEX_SILENCE_MS`=500; шаг схемы в `app.py` + миграция `add_yandex_silence_duration`), API
+  `/api/yandex-assistants` принимает 200–1500, пресеты кабинета 300/500/800 (`YANDEX_SILENCE_PRESETS`, блок «Пауза
+  перед ответом» в редакторе `voice-assistants.html`). `/config` и `/outbound-config` отдают её полем `vad_silence_ms`,
+  которое сценарии v3.0 / v2.0 уже читали (`CONFIG.vad_silence_ms`) — сценарии не менялись. `threshold` не
+  настраивается (0.5 в сценариях). У агента с голосом Яндекса паузы в настройках нет — работает 500 мс.
 
 ## Админка: номера физлиц и списания Voximplant (ветка 2611-2026)
 

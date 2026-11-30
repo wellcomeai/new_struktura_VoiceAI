@@ -896,6 +896,10 @@ def check_and_fix_all_missing_columns():
                 # 🆕 Пауза перед ответом каскад-агента (пресет 300/650/1000 мс)
                 'silence_duration_ms': 'INTEGER DEFAULT 300 NULL',
             },
+            'yandex_assistant_configs': {
+                # 🆕 Пауза перед ответом Яндекс-ассистента (VAD silence_duration_ms, пресет 300/500/800 мс)
+                'silence_duration_ms': 'INTEGER DEFAULT 500 NULL',
+            },
             'assistant_configs': {
                 # Добавьте если нужно
             },

@@ -358,6 +358,8 @@
   const YANDEX_LEGACY_MALE = ['alexander','anton','kirill','filipp','ermil','zahar','madi_ru'];
   const YANDEX_MODEL = 'speech-realtime-260528';
   const SILENCE_PRESETS = [[300, 'Быстрая', '300 мс'], [650, 'Сбалансированная', '650 мс'], [1000, 'Терпеливая', '1000 мс']];
+  // Пауза перед ответом Яндекса (VAD silence_duration_ms) — YANDEX_SILENCE_PRESETS в backend/models/yandex_assistant.py
+  const YANDEX_SILENCE_PRESETS = [[300, 'Быстрая', '300 мс'], [500, 'Сбалансированная', '500 мс'], [800, 'Терпеливая', '800 мс']];
   const DEFAULT_GREETING = 'Здравствуйте! Чем я могу вам помочь?';
 
   const state = { tariffs: {}, assistants: [], current: null, isNew: false, model: null, voice: {}, functions: [], enabledFunctions: new Set(), savedFunctions: [], options: {}, kbs: [], dirty: false, saving: false, onboarding: false };
@@ -555,7 +557,7 @@
       case 'openai': return { voice: d.voice || 'alloy' };
       case 'gemini': return { voice: d.voice || 'Aoede' };
       case 'fish': return { fish_voice_id: d.fish_voice_id || '', fish_model: d.fish_model || null, fish_latency: d.fish_latency || 'balanced', voice_speed: d.voice_speed != null ? d.voice_speed : 1.0, temperature: d.temperature != null ? d.temperature : 0.7 };
-      case 'yandex': return { voice: d.voice || 'sofia', voice_role: d.voice_role || null, model: YANDEX_MODEL };
+      case 'yandex': return { voice: d.voice || 'sofia', voice_role: d.voice_role || null, silence_duration_ms: d.silence_duration_ms || 500, model: YANDEX_MODEL };
       case 'cascade': return { tts_voice: d.tts_voice || 'Anna', silence_duration_ms: d.silence_duration_ms || 300 };
       default: return {};
     }
@@ -689,9 +691,16 @@
       box.insertAdjacentHTML('beforeend', `
         <div class="field" style="margin-top:16px;"><label class="label">Амплуа</label>
           <div class="presets">${cur.roles.map((r, i) => `<div class="preset${r.id === role ? ' selected' : ''}" data-role="${esc(r.id)}" tabindex="0">${esc(r.name)}${i === 0 ? '<small>по умолчанию</small>' : ''}</div>`).join('')}</div>
-          <div class="hint">Манера речи голоса. Модель сама расставляет интонацию и паузы по смыслу фразы.</div></div>`);
+          <div class="hint">Манера речи голоса. Модель сама расставляет интонацию и паузы по смыслу фразы.</div></div>
+        <div class="field" style="margin-top:16px;"><label class="label">Пауза перед ответом</label>
+          <div class="presets">${YANDEX_SILENCE_PRESETS.map(([ms, l, sub]) => `<div class="preset${(v.silence_duration_ms || 500) === ms ? ' selected' : ''}" data-silence="${ms}" tabindex="0">${l}<small>${sub}</small></div>`).join('')}</div>
+          <div class="hint">Сколько тишины ассистент ждёт после фразы собеседника, прежде чем ответить. Меньше пауза — быстрее ответ, но ассистент чаще перебивает, если человек задумался.</div></div>`);
       box.querySelectorAll('.preset[data-role]').forEach(el => {
         const pick = () => { state.voice.voice_role = el.dataset.role === cur.roles[0].id ? null : el.dataset.role; box.querySelectorAll('.preset[data-role]').forEach(x => x.classList.toggle('selected', x === el)); setDirty(true); };
+        el.addEventListener('click', pick); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      });
+      box.querySelectorAll('.preset[data-silence]').forEach(el => {
+        const pick = () => { state.voice.silence_duration_ms = parseInt(el.dataset.silence, 10); box.querySelectorAll('.preset[data-silence]').forEach(x => x.classList.toggle('selected', x === el)); setDirty(true); };
         el.addEventListener('click', pick); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       });
       bindInputs(); return;
@@ -769,7 +778,7 @@
       case 'openai': return Object.assign(common, { voice: v.voice || 'alloy', language: 'ru' });
       case 'gemini': return Object.assign(common, { voice: v.voice || 'Aoede', language: 'ru' });
       case 'fish': return Object.assign(common, { fish_voice_id: v.fish_voice_id || null, fish_model: v.fish_model || undefined, fish_latency: v.fish_latency || 'balanced', voice_speed: v.voice_speed != null ? v.voice_speed : 1.0, temperature: v.temperature != null ? v.temperature : 0.7, language: 'ru' });
-      case 'yandex': return Object.assign(common, { model: YANDEX_MODEL, voice: v.voice || 'sofia', voice_role: v.voice_role || null, language: 'ru' });
+      case 'yandex': return Object.assign(common, { model: YANDEX_MODEL, voice: v.voice || 'sofia', voice_role: v.voice_role || null, silence_duration_ms: v.silence_duration_ms || 500, language: 'ru' });
       case 'cascade': return Object.assign(common, { tts_voice: v.tts_voice || 'Anna', silence_duration_ms: v.silence_duration_ms || 300, tts_lang: 'ru', asr_lang: 'ru', is_telephony_enabled: true });
     }
     return common;
