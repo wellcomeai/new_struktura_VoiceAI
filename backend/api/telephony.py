@@ -1047,6 +1047,14 @@ async def get_telephony_status(
         child_account = db.query(VoximplantChildAccount).filter(
             VoximplantChildAccount.user_id == current_user.id
         ).first()
+
+        # Одобренное физлицо без hosted-записи (свой неверифицированный аккаунт
+        # после «Подключить как ИП / ООО» или одобрение до готовности аккаунта
+        # администратора) — переводим в режим физлица сразу, иначе страница
+        # показывала бы его собственный аккаунт без телефонного баланса.
+        if child_account is None or not child_account.is_hosted:
+            from backend.services import hosted_numbers as _hosted
+            child_account = _hosted.switch_to_hosted_if_approved(db, current_user, child_account)
         
         if not child_account:
             return TelephonyStatusResponse(

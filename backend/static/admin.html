@@ -2955,7 +2955,14 @@
                   const labels = { approved: 'Пройдена', submitted: 'Заявка на проверке', needs_revision: 'На доработке', rejected: 'Отклонена' };
                   const cls = iv.status === 'approved' ? 'status-active' : (iv.status === 'rejected' ? 'status-expired' : 'status-trial');
                   const how = iv.status === 'approved' ? (iv.without_documents ? ' · выдана без анкеты' : ' · по анкете') : '';
-                  return `<span class="status-badge ${cls}">${labels[iv.status] || iv.status}</span>${how}`;
+                  const esc = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+                  let mode = '';
+                  if (iv.status === 'approved') {
+                    mode = iv.hosted
+                      ? '<div style="margin-top:.3rem;color:#15803d;font-size:.85rem;">Режим физлица включён: телефонный баланс и номера Voicyfy</div>'
+                      : `<div style="margin-top:.3rem;color:#b45309;font-size:.85rem;">Режим физлица не включён: ${esc(iv.hosted_reason)}</div>`;
+                  }
+                  return `<span class="status-badge ${cls}">${labels[iv.status] || iv.status}</span>${how}${mode}`;
                 })()}</div>
               </div>
             </div>
@@ -3927,7 +3934,7 @@
         const next = !individualVerificationAllowed;
         const q = next
           ? 'Выдать пользователю верификацию физлица без анкеты? Документы загружать не нужно: в «Телефонии» сразу появится режим физлица — телефонный баланс и номера Voicyfy. Номера оформляются на ваш аккаунт Voximplant.'
-          : 'Забрать верификацию физлица? Получится, только если у клиента нет номеров Voicyfy и он не подавал анкету с документами.';
+          : 'Забрать верификацию физлица? Получится, только если у клиента нет номеров Voicyfy. Если клиент подавал анкету, она станет отклонённой (документы удалятся через 30 дней); выдать верификацию снова можно этой же кнопкой.';
         if (!confirm(q)) return;
         const btn = this; btn.disabled = true;
         try {

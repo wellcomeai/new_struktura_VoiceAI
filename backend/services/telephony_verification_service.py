@@ -366,7 +366,14 @@ def grant_without_documents(db: Session, user: User, reviewer: str) -> Dict[str,
     """
     v = get_for_user(db, user.id)
     if v and v.status == VerificationStatus.APPROVED:
-        return {"verification": v, "already": True, "tg_message_ids": [], "warning": None}
+        from backend.services.hosted_numbers import hosted_account_for, ensure_hosted_account, HostedError
+        warning = None
+        if not hosted_account_for(db, user.id):
+            try:
+                ensure_hosted_account(db, user)
+            except HostedError as e:
+                warning = str(e)
+        return {"verification": v, "already": True, "tg_message_ids": [], "warning": warning}
 
     warning = None
     from backend.services.hosted_numbers import ensure_hosted_account, HostedError
@@ -405,17 +412,15 @@ def grant_without_documents(db: Session, user: User, reviewer: str) -> Dict[str,
 
 def revoke_grant(db: Session, user: User, reviewer: str) -> None:
     """
-    Забрать верификацию, выданную без анкеты. Только пока у клиента нет номеров
-    Voicyfy (иначе их сначала нужно забрать в «Номера физлиц»). Заявка с
-    документами так не снимается — для неё есть «Заявки». Hosted-запись
+    Забрать верификацию физлица. Только пока у клиента нет номеров Voicyfy (иначе
+    их сначала нужно забрать в «Номера физлиц»). Заявка без документов удаляется,
+    с документами — становится отклонённой (документы удалятся через
+    RETENTION_DAYS). Hosted-запись
     удаляется, а если до неё был собственный неверифицированный аккаунт
     (hosted_backup) — он восстанавливается. Синхронно; VerificationError при отказе.
     """
     from backend.models.voximplant_child import VoximplantChildAccount, VoximplantVerificationStatus
     v = get_for_user(db, user.id)
-    if v and (v.data_key or v.files):
-        raise VerificationError("Клиент подавал анкету с документами — такую верификацию из карточки не снять",
-                                "has_documents")
     row = db.query(VoximplantChildAccount).filter(
         VoximplantChildAccount.user_id == user.id,
         VoximplantChildAccount.is_hosted.is_(True),
@@ -438,7 +443,20 @@ def revoke_grant(db: Session, user: User, reviewer: str) -> None:
             row.hosted_backup = None
         else:
             db.delete(row)
-    if v:
+    if v and (v.data_key or v.files):
+        # Клиент подавал анкету: заявку не удаляем, а отклоняем — запись о решении
+        # остаётся, документы удалятся через RETENTION_DAYS, как при обычном отказе.
+        # Выдать верификацию снова можно той же кнопкой.
+        v.status = VerificationStatus.REJECTED
+        v.reviewer_comment = "Верификация снята администратором"
+        v.history = list(v.history or []) + [{
+            "attempt": v.attempt, "status": VerificationStatus.REJECTED,
+            "comment": v.reviewer_comment, "by": reviewer[:255], "at": _now().isoformat(),
+        }]
+        v.reviewed_at = _now()
+        v.reviewed_by = reviewer[:255]
+        v.purge_after = _now() + timedelta(days=RETENTION_DAYS)
+    elif v:
         db.delete(v)
     user.individual_verification_allowed = False
     db.commit()

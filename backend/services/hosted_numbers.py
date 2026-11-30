@@ -184,6 +184,50 @@ def ensure_hosted_account(db: Session, user: User) -> VoximplantChildAccount:
     return row
 
 
+def hosted_block_reason(db: Session, user_id) -> Optional[str]:
+    """
+    Почему у пользователя нет режима физлица (hosted-записи). None — запись есть.
+    Без изменений в БД: зеркало проверок ensure_hosted_account для карточки в админке.
+    """
+    if hosted_account_for(db, user_id):
+        return None
+    try:
+        require_host_account(db)
+    except HostedError as e:
+        return str(e)
+    row = db.query(VoximplantChildAccount).filter(
+        VoximplantChildAccount.user_id == user_id,
+        VoximplantChildAccount.is_hosted.is_(False),
+    ).first()
+    if row and row.is_verified:
+        return ("У клиента свой верифицированный аккаунт телефонии (ИП / ООО) — "
+                "номера Voicyfy для физлиц ему не подключаются")
+    if row and row.phone_numbers:
+        return "На собственном аккаунте телефонии клиента уже есть номера — перенесите или удалите их"
+    return "Аккаунт физлица ещё не заведён — заведётся, когда клиент откроет «Телефонию»"
+
+
+def switch_to_hosted_if_approved(db: Session, user: User,
+                                 row: Optional[VoximplantChildAccount]) -> Optional[VoximplantChildAccount]:
+    """
+    Пользователь одобрен как физлицо, а hosted-записи нет (одобрение пришло, когда
+    аккаунт администратора был не готов, или у него остался собственный
+    неверифицированный аккаунт после «Подключить как ИП / ООО»): заводим её сейчас.
+    Возвращает hosted-запись или прежнюю строку, если перевести нельзя.
+    """
+    if row is not None and row.is_hosted:
+        return row
+    from backend.services.telephony_verification_service import is_approved
+    if not is_approved(db, user.id):
+        return row
+    try:
+        return ensure_hosted_account(db, user)
+    except HostedError as e:
+        logger.info(f"[HOSTED] {user.email} approved, hosted mode not possible: {e}")
+        db.rollback()
+        return db.query(VoximplantChildAccount).filter(VoximplantChildAccount.user_id == user.id).first()
+
+
 def sync_all_hosted(db: Session) -> int:
     """Обновить копии ключей/сценариев/правил во всех hosted-записях."""
     host = get_host_account(db)

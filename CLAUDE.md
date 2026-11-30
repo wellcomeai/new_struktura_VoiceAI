@@ -946,9 +946,15 @@ Voximplant аккаунта, где идёт звонок (физлица и т�
   номера на своём аккаунте, нет аккаунта администратора — админ видит предупреждением, верификация всё равно стоит),
   запись в `history` («выдана администратором без анкеты»), письмо клиенту, карточка в боте модерации помечается
   решённой. У клиента в «Телефонии» сразу режим физлица (телефонный баланс, номера Voicyfy). `allowed=false` —
-  `revoke_grant`: только без номеров Voicyfy и без поданной анкеты с документами; удаляет заявку и hosted-запись
-  (или восстанавливает прежний свой аккаунт из `hosted_backup`). Карточка пользователя показывает статус
-  (`individual_verification` в `/admin/users/{id}`). `users.individual_verification_allowed` (колонка —
+  `revoke_grant`: только без номеров Voicyfy; заявку без документов удаляет, с документами — отклоняет (документы
+  удалятся через 30 дней); hosted-запись удаляется или восстанавливается прежний свой аккаунт из `hosted_backup`.
+  Карточка пользователя показывает статус и режим физлица (`individual_verification.hosted` / `hosted_reason` в
+  `/admin/users/{id}`, причина — `hosted_numbers.hosted_block_reason`).
+  **Одобренное физлицо без hosted-записи** (свой неверифицированный аккаунт после «Подключить как ИП / ООО» или
+  одобрение до готовности аккаунта администратора) раньше навсегда оставалось на своём аккаунте: `/status` отдавал
+  его как подключённый, и `telephony-verification.js` (`onStatus`) не доходил до `/hosted/status`. Теперь `/status`
+  сам вызывает `hosted_numbers.switch_to_hosted_if_approved` (тот же `ensure_hosted_account`); повторное «Выдать»
+  для уже одобренного тоже пробует завести запись. `users.individual_verification_allowed` (колонка —
   `ensure_individual_verification_access_column`) — пометка выдачи; она же открывает подачу анкеты при
   `INDIVIDUAL_VERIFICATION_DISABLED` (`_new_individual_blocked(v, user)`).
 

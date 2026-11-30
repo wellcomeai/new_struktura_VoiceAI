@@ -442,7 +442,13 @@ def _individual_verification_view(db: Session, user_id) -> Optional[Dict[str, An
         v = db.query(TelephonyVerification).filter(TelephonyVerification.user_id == user_id).first()
         if not v:
             return None
+        hosted_reason = None
+        if v.status == "approved":
+            from backend.services.hosted_numbers import hosted_block_reason
+            hosted_reason = hosted_block_reason(db, user_id)
         return {"status": v.status, "without_documents": not (v.data_key or v.files),
+                "hosted": v.status == "approved" and hosted_reason is None,
+                "hosted_reason": hosted_reason,
                 "reviewed_by": v.reviewed_by,
                 "reviewed_at": v.reviewed_at.isoformat() if v.reviewed_at else None}
     except Exception as e:
