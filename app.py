@@ -1575,6 +1575,23 @@ def ensure_agent_knowledge_base_columns():
         logger.error(f"❌ ensure_agent_knowledge_base_columns error: {e}")
 
 
+def ensure_individual_verification_access_column():
+    """
+    users.individual_verification_allowed — админ выдал пользователю доступ к
+    верификации физлица в обход INDIVIDUAL_VERIFICATION_DISABLED. Идемпотентно.
+    """
+    try:
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                "individual_verification_allowed BOOLEAN NOT NULL DEFAULT FALSE"
+            ))
+        logger.info("✅ users.individual_verification_allowed ensured")
+    except Exception as e:
+        logger.error(f"❌ ensure_individual_verification_access_column failed: {e}")
+
+
 def ensure_onboarding_columns():
     """
     Идемпотентно добавляет колонки обязательного онбординга:
@@ -2580,6 +2597,9 @@ async def startup_event():
                 # 🆕 Шаг 18а: Обязательный онбординг (users.onboarding_completed_at,
                 #             test_number_leases.is_onboarding)
                 ensure_onboarding_columns()
+
+                # 🆕 Шаг 18а.1: Доступ к верификации физлица, выданный админом
+                ensure_individual_verification_access_column()
 
                 # 🆕 Шаг 18.1: Отдельное согласие на обработку ПДн (users.pd_consent_*)
                 ensure_user_pd_consent_columns()

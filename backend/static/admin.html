@@ -2110,6 +2110,9 @@
               <button class="btn btn-warning" id="reset-password-btn">
                 <i class="fas fa-key"></i> Сбросить пароль
               </button>
+              <button class="btn btn-outline" id="individual-verification-btn" title="Разрешить подать анкету физлица, даже когда новые заявки физлиц закрыты">
+                <i class="fas fa-id-card"></i> <span>Выдать верификацию физлица</span>
+              </button>
               <button class="btn btn-outline" id="reset-onboarding-btn" title="Вернуть пользователя в сценарий «создай ассистента → позвони ему»">
                 <i class="fas fa-rotate-left"></i> Сбросить онбординг
               </button>
@@ -2572,6 +2575,11 @@
         resetOnboarding(userId) {
           return this.post(`/admin/users/${userId}/reset-onboarding`, {});
         },
+
+        // Доступ к верификации физлица в обход INDIVIDUAL_VERIFICATION_DISABLED
+        setIndividualVerification(userId, allowed) {
+          return this.post(`/admin/users/${userId}/individual-verification`, { allowed: !!allowed });
+        },
         
         getAdminStatistics() {
           return this.get('/admin/stats');
@@ -2937,6 +2945,13 @@
               <div class="section-item">
                 <div class="item-label">Последний вход</div>
                 <div class="item-value">${user.last_login ? this.formatDate(user.last_login) : 'Не входил'}</div>
+              </div>
+
+              <div class="section-item">
+                <div class="item-label">Верификация физлица</div>
+                <div class="item-value">${user.individual_verification_allowed
+                  ? '<span class="status-badge status-active">Доступ выдан</span>'
+                  : 'Как у всех'}</div>
               </div>
             </div>
             
@@ -3566,6 +3581,7 @@
           ui.switchTab('user-details');
 
           ui.renderUserDetails(userData);
+          renderIndividualVerificationBtn(!!(userData.user && userData.user.individual_verification_allowed));
 
           // Аналитика Voicyfy Agent (не ломаем страницу, если эндпоинт недоступен)
           ui.hideUserAgentUsage();
@@ -3888,6 +3904,36 @@
         if (!selectedUserId) return;
         const emailEl = document.querySelector('#user-profile .item-value');
         openPasswordModal(selectedUserId, emailEl ? emailEl.textContent : selectedUserId);
+      });
+
+      // Верификация физлица: выдать / забрать доступ (users.individual_verification_allowed)
+      let individualVerificationAllowed = false;
+      function renderIndividualVerificationBtn(allowed) {
+        individualVerificationAllowed = allowed;
+        const btn = document.getElementById('individual-verification-btn');
+        if (!btn) return;
+        btn.querySelector('span').textContent = allowed ? 'Забрать верификацию физлица' : 'Выдать верификацию физлица';
+        btn.classList.toggle('btn-success', !allowed);
+        btn.classList.toggle('btn-outline', allowed);
+      }
+      document.getElementById('individual-verification-btn').addEventListener('click', async function() {
+        if (!selectedUserId) return;
+        const next = !individualVerificationAllowed;
+        const q = next
+          ? 'Выдать пользователю верификацию физлица? Он сможет заполнить и отправить анкету, даже если новые заявки физлиц сейчас закрыты.'
+          : 'Забрать доступ к верификации физлица? Уже отправленная заявка останется, новую подать будет нельзя, пока заявки закрыты.';
+        if (!confirm(q)) return;
+        const btn = this; btn.disabled = true;
+        try {
+          const res = await api.setIndividualVerification(selectedUserId, next);
+          renderIndividualVerificationBtn(!!res.allowed);
+          let msg = (res && res.message) || 'Готово';
+          if (res && res.allowed && !res.flag_enabled) msg += ' (сейчас заявки физлиц открыты для всех, доступ пригодится, когда их закроют)';
+          ui.showNotification(msg, 'success');
+          viewUserDetails(selectedUserId);
+        } catch (e) {
+          ui.showNotification('Не удалось изменить доступ: ' + (e.message || e), 'error');
+        } finally { btn.disabled = false; }
       });
 
       document.getElementById('reset-onboarding-btn').addEventListener('click', async function() {

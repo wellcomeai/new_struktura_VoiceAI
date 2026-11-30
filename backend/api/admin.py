@@ -5,7 +5,7 @@ Admin API endpoints for WellcomeAI application.
 ✅ v2.2: Исправлен эндпоинт смены тарифа (Body вместо Query)
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status, Path, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, status, Path, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func as sql_func, case
 from typing import List, Dict, Any, Optional
@@ -18,6 +18,7 @@ from backend.core.logging import get_logger
 from backend.core.dependencies import get_current_user, check_admin_access
 from backend.db.session import get_db
 from backend.models.user import User
+from backend.core.config import settings
 from backend.models.assistant import AssistantConfig
 from backend.models.gemini_assistant import GeminiAssistantConfig
 from backend.models.grok_assistant import GrokAssistantConfig
@@ -538,6 +539,7 @@ def get_user_details(
                 "last_login": user.last_login,
                 "is_active": user.is_active,
                 "is_admin": user.is_admin,
+                "individual_verification_allowed": bool(getattr(user, "individual_verification_allowed", False)),
                 "is_trial": user.is_trial,
                 "usage_tokens": user.usage_tokens,
                 "subscription_plan": user.subscription_plan
@@ -1628,6 +1630,45 @@ def admin_reset_onboarding(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reset onboarding"
+        )
+
+
+@router.post("/users/{user_id}/individual-verification", response_model=Dict[str, Any])
+def admin_set_individual_verification_access(
+    user_id: str = Path(..., description="User ID"),
+    payload: Dict[str, Any] = Body(...),
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db)
+):
+    """
+    Выдать / забрать доступ к верификации физлица (users.individual_verification_allowed).
+    Нужен, пока новые заявки физлиц закрыты флагом INDIVIDUAL_VERIFICATION_DISABLED:
+    пользователь с доступом видит форму анкеты и может её отправить. Уже поданные
+    заявки флаг и так не трогает. Тело: {"allowed": true|false}.
+    """
+    try:
+        user = UserService.get_user_by_id(db, user_id)
+        allowed = bool(payload.get("allowed"))
+        user.individual_verification_allowed = allowed
+        db.commit()
+        logger.info(
+            f"Admin {current_user.email} set individual_verification_allowed={allowed} for {user.email}"
+        )
+        return {
+            "success": True,
+            "allowed": allowed,
+            "flag_enabled": bool(settings.INDIVIDUAL_VERIFICATION_DISABLED),
+            "message": (f"Доступ к верификации физлица выдан: {user.email}" if allowed
+                        else f"Доступ к верификации физлица снят: {user.email}"),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error setting individual verification access: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update individual verification access"
         )
 
 

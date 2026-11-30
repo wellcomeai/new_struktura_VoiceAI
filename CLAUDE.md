@@ -939,6 +939,11 @@ Voximplant аккаунта, где идёт звонок (физлица и т�
   `POST /verification` → 403 `individual_verification_disabled`. Закрыто только для тех, у кого заявки
   нет (`_new_individual_blocked`): поданные, на доработке и одобренные физлица (номера, телефонный
   баланс, покупка/продление, бот модерации) работают как раньше. ИП/ООО не затронуты.
+  **Выдать доступ отдельному пользователю (ветка 2911-2026):** админка → карточка пользователя → «Управление
+  аккаунтом» → «Выдать / Забрать верификацию физлица» → `POST /api/admin/users/{id}/individual-verification`
+  `{allowed}` → `users.individual_verification_allowed` (колонка — `ensure_individual_verification_access_column`
+  в `app.py`). `_new_individual_blocked(v, user)` не блокирует такого пользователя: `/verification` отдаёт
+  `individual_enabled: true`, `POST /verification` принимает анкету. В карточке — строка «Верификация физлица».
 
 ## Бот уведомлений агента в группах: только по обращению (ветка 1211-2026)
 

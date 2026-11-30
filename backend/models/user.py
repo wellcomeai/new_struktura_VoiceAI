@@ -112,6 +112,12 @@ class User(Base, BaseModel):
     # (ensure_onboarding_columns в app.py / миграция add_user_onboarding).
     onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
 
+    # Админ разрешил подать заявку на верификацию физлица, даже когда новые
+    # заявки закрыты флагом INDIVIDUAL_VERIFICATION_DISABLED (кнопка в карточке
+    # пользователя в admin.html). Колонку добавляет
+    # ensure_individual_verification_access_column в app.py.
+    individual_verification_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
+
     # Отношения
     assistants = relationship("AssistantConfig", back_populates="user", cascade="all, delete-orphan")
     gemini_assistants = relationship("GeminiAssistantConfig", back_populates="user", cascade="all, delete-orphan")

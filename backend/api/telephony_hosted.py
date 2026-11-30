@@ -82,12 +82,16 @@ def _client_ip(request: Request) -> Optional[str]:
 # ВЕРИФИКАЦИЯ — ПОЛЬЗОВАТЕЛЬ
 # =============================================================================
 
-def _new_individual_blocked(v: Optional[TelephonyVerification]) -> bool:
+def _new_individual_blocked(v: Optional[TelephonyVerification], user: Optional[User] = None) -> bool:
     """
     INDIVIDUAL_VERIFICATION_DISABLED закрывает только НОВЫЕ заявки физлиц: у кого
     заявка уже есть (на проверке, на доработке, одобрена), всё работает как раньше.
+    Пользователю, которому админ выдал доступ (users.individual_verification_allowed,
+    кнопка в admin.html), подача открыта и при включённом флаге.
     """
-    return bool(settings.INDIVIDUAL_VERIFICATION_DISABLED) and v is None
+    if not settings.INDIVIDUAL_VERIFICATION_DISABLED or v is not None:
+        return False
+    return not bool(getattr(user, "individual_verification_allowed", False))
 
 
 @router.get("/verification")
@@ -99,7 +103,7 @@ def get_my_verification(
     result = {
         "verification": v.to_public() if v else None,
         # false — новые заявки физлиц временно не принимаются (флаг INDIVIDUAL_VERIFICATION_DISABLED)
-        "individual_enabled": not _new_individual_blocked(v),
+        "individual_enabled": not _new_individual_blocked(v, current_user),
         "consent_version": verification.CONSENT_VERSION,
         "storage_ready": verification.storage.is_configured(),
         "fields": verification.FIELDS,
@@ -159,7 +163,8 @@ async def submit_verification(
     def _blocked():
         db = SessionLocal()
         try:
-            return _new_individual_blocked(verification.get_for_user(db, user_id))
+            user = db.query(User).filter(User.id == user_id).first()
+            return _new_individual_blocked(verification.get_for_user(db, user_id), user)
         finally:
             db.close()
     if settings.INDIVIDUAL_VERIFICATION_DISABLED and await asyncio.to_thread(_blocked):
