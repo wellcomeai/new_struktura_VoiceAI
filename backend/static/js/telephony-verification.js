@@ -238,8 +238,27 @@
   }
   var videoSeconds = {};
 
+  // Нажатие «Пройти верификацию физлица» / «Физ. лицо» всегда даёт видимый
+  // результат: состояние заявки перечитывается с сервера (кэш мог устареть —
+  // напр. админ только что выдал доступ), а любая ошибка показывается
+  // уведомлением, а не теряется в необработанном Promise.
+  var formOpening = false;
   async function openForm() {
-    var st = verificationState || await loadVerification();
+    if (formOpening) return;
+    formOpening = true;
+    try {
+      await openFormInner();
+    } catch (e) {
+      console.error('[VERIFICATION] openForm failed', e);
+      T().showNotification('Не удалось открыть анкету: ' + ((e && e.message) || e) +
+        '. Обновите страницу или напишите в поддержку.', 'error');
+    } finally {
+      formOpening = false;
+    }
+  }
+
+  async function openFormInner() {
+    var st = await loadVerification();
     if (!st) { T().showNotification('Не удалось загрузить данные верификации', 'error'); return; }
     var v = st.verification;
     if (!v && st.individual_enabled === false) {
@@ -247,7 +266,12 @@
       return;
     }
     if (v && v.status === 'approved') {
-      try { await T().api.get('/telephony/hosted/status'); } catch (e) { /* ignore */ }
+      T().showNotification('Верификация уже одобрена — подключаем номера Voicyfy', 'info');
+      try {
+        await T().api.get('/telephony/hosted/status');
+      } catch (e) {
+        T().showNotification('Не удалось подключить номера: ' + ((e && e.message) || e), 'error');
+      }
       T().loadTelephonyStatus();
       return;
     }

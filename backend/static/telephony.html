@@ -3040,14 +3040,28 @@
           return;
         }
         
+        // Вкладку открываем сразу, в самом клике: window.open после await
+        // браузер (особенно Safari) молча блокирует как всплывающее окно.
+        // Ссылку подставляем, когда она придёт; не открылась вкладка — даём
+        // ссылку кнопкой в уведомлении.
+        const tab = window.open('', '_blank');
+        if (tab) { try { tab.opener = null; } catch (e) { /* ignore */ } }
         try {
           setLoading(true);
           const result = await api.get(`/telephony/verification-url?verification_type=${selectedVerificationType}`);
-          
-          if (result.url) {
-            window.open(result.url, '_blank');
+          if (!result.url) throw new Error('Voximplant не вернул ссылку на верификацию');
+          if (tab && !tab.closed) {
+            tab.location.href = result.url;
+          } else if (window.VF && VF.toast) {
+            VF.toast('Браузер заблокировал новую вкладку', {
+              type: 'warning', duration: 0, actionLabel: 'Открыть верификацию',
+              action: () => window.open(result.url, '_blank'),
+            });
+          } else {
+            window.location.href = result.url;
           }
         } catch (error) {
+          if (tab && !tab.closed) tab.close();
           showNotification(error.message || 'Ошибка получения ссылки', 'error');
         } finally {
           setLoading(false);
@@ -4042,7 +4056,7 @@
       setTimeout(updateSmsBadge, 1500);
     });
   </script>
-  <script src="/static/js/telephony-verification.js?v=5"></script>
+  <script src="/static/js/telephony-verification.js?v=6"></script>
 
 </body>
 </html>
