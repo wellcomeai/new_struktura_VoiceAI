@@ -370,7 +370,7 @@ def grant_without_documents(db: Session, user: User, reviewer: str) -> Dict[str,
         warning = None
         if not hosted_account_for(db, user.id):
             try:
-                ensure_hosted_account(db, user)
+                ensure_hosted_account(db, user, force=True)
             except HostedError as e:
                 warning = str(e)
         return {"verification": v, "already": True, "tg_message_ids": [], "warning": warning}
@@ -378,7 +378,7 @@ def grant_without_documents(db: Session, user: User, reviewer: str) -> Dict[str,
     warning = None
     from backend.services.hosted_numbers import ensure_hosted_account, HostedError
     try:
-        ensure_hosted_account(db, user)
+        ensure_hosted_account(db, user, force=True)
     except HostedError as e:
         # Свой верифицированный аккаунт / номера на своём аккаунте / аккаунт
         # администратора не готов — верификацию всё равно ставим, админ увидит причину.
@@ -432,6 +432,7 @@ def revoke_grant(db: Session, user: User, reviewer: str) -> None:
         backup = dict(row.hosted_backup or {})
         if backup:
             status_value = backup.pop("verification_status", None)
+            backup.pop("own_numbers", None)   # номера своего аккаунта при переключении удалены из базы
             for field, value in backup.items():
                 setattr(row, field, value)
             if status_value:

@@ -3594,7 +3594,7 @@
 
           ui.renderUserDetails(userData);
           const iv = userData.user && userData.user.individual_verification;
-          renderIndividualVerificationBtn(!!(iv && iv.status === 'approved'));
+          renderIndividualVerificationBtn(iv && iv.status === 'approved' ? (iv.hosted ? 'active' : 'approved') : 'none');
 
           // Аналитика Voicyfy Agent (не ломаем страницу, если эндпоинт недоступен)
           ui.hideUserAgentUsage();
@@ -3920,26 +3920,34 @@
       });
 
       // Верификация физлица: выдать / забрать доступ (users.individual_verification_allowed)
-      let individualVerificationAllowed = false;
-      function renderIndividualVerificationBtn(allowed) {
-        individualVerificationAllowed = allowed;
+      // none — не верифицирован; approved — одобрен, но режим физлица не включён
+      // (свой аккаунт ИП / ООО); active — режим физлица работает
+      let individualVerificationState = 'none';
+      function renderIndividualVerificationBtn(state) {
+        individualVerificationState = state;
         const btn = document.getElementById('individual-verification-btn');
         if (!btn) return;
-        btn.querySelector('span').textContent = allowed ? 'Забрать верификацию физлица' : 'Выдать верификацию физлица';
-        btn.classList.toggle('btn-success', !allowed);
-        btn.classList.toggle('btn-outline', allowed);
+        btn.querySelector('span').textContent = {
+          none: 'Выдать верификацию физлица',
+          approved: 'Включить режим физлица',
+          active: 'Забрать верификацию физлица',
+        }[state];
+        btn.classList.toggle('btn-success', state !== 'active');
+        btn.classList.toggle('btn-outline', state === 'active');
       }
       document.getElementById('individual-verification-btn').addEventListener('click', async function() {
         if (!selectedUserId) return;
-        const next = !individualVerificationAllowed;
-        const q = next
-          ? 'Выдать пользователю верификацию физлица без анкеты? Документы загружать не нужно: в «Телефонии» сразу появится режим физлица — телефонный баланс и номера Voicyfy. Номера оформляются на ваш аккаунт Voximplant.'
+        const next = individualVerificationState !== 'active';
+        const switchNote = ' Если у клиента есть свой аккаунт телефонии (ИП / ООО), он будет отключён, а номера на нём перестанут работать в Voicyfy.';
+        const q = individualVerificationState === 'approved'
+          ? 'Включить клиенту режим физлица (телефонный баланс и номера Voicyfy)?' + switchNote
+          : next
+          ? 'Выдать пользователю верификацию физлица без анкеты? Документы загружать не нужно: в «Телефонии» сразу появится режим физлица — телефонный баланс и номера Voicyfy. Номера оформляются на ваш аккаунт Voximplant.' + switchNote
           : 'Забрать верификацию физлица? Получится, только если у клиента нет номеров Voicyfy. Если клиент подавал анкету, она станет отклонённой (документы удалятся через 30 дней); выдать верификацию снова можно этой же кнопкой.';
         if (!confirm(q)) return;
         const btn = this; btn.disabled = true;
         try {
           const res = await api.setIndividualVerification(selectedUserId, next);
-          renderIndividualVerificationBtn(!!res.allowed);
           ui.showNotification((res && res.message) || 'Готово', 'success');
           if (res && res.warning) ui.showNotification('Номера Voicyfy клиенту пока не подключены: ' + res.warning, 'warning');
           viewUserDetails(selectedUserId);

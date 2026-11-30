@@ -150,21 +150,27 @@ def hosted_account_for(db: Session, user_id) -> Optional[VoximplantChildAccount]
     ).first()
 
 
-def ensure_hosted_account(db: Session, user: User) -> VoximplantChildAccount:
+def ensure_hosted_account(db: Session, user: User, force: bool = False) -> VoximplantChildAccount:
     """
     Завести (или обновить) hosted-запись физлица. Если у пользователя уже был
     собственный неверифицированный аккаунт без номеров — запись переводится в
     hosted, его поля сохраняются в hosted_backup. Собственный верифицированный
     аккаунт не трогаем: такому пользователю номера на аккаунте админа не нужны.
+
+    force=True (админ нажал «Выдать верификацию физлица») — переводим всегда:
+    и верифицированный аккаунт ИП / ООО, и аккаунт с номерами. Номера своего
+    аккаунта удаляются из нашей базы (в Voximplant они остаются на аккаунте
+    клиента, список — в hosted_backup["own_numbers"]), звонки на них больше не
+    обслуживаются.
     """
     host = require_host_account(db)
     row = db.query(VoximplantChildAccount).filter(
         VoximplantChildAccount.user_id == user.id
     ).first()
     if row and not row.is_hosted:
-        if row.is_verified:
+        if row.is_verified and not force:
             raise HostedError("У вас уже есть свой верифицированный аккаунт телефонии", "own_verified")
-        if row.phone_numbers:
+        if row.phone_numbers and not force:
             raise HostedError("На вашем аккаунте телефонии уже есть номера — обратитесь в поддержку",
                               "own_has_numbers")
         row.hosted_backup = {
@@ -173,6 +179,13 @@ def ensure_hosted_account(db: Session, user: User) -> VoximplantChildAccount:
         }
         row.hosted_backup["verification_status"] = row.verification_status.value \
             if row.verification_status else None
+        own_numbers = list(row.phone_numbers or [])
+        if own_numbers:
+            row.hosted_backup["own_numbers"] = [p.phone_number for p in own_numbers]
+            for phone in own_numbers:
+                db.delete(phone)
+            logger.warning(f"[HOSTED] {user.email}: own numbers detached on forced switch: "
+                           f"{row.hosted_backup['own_numbers']}")
         row.is_hosted = True
     elif not row:
         row = VoximplantChildAccount(user_id=user.id, is_hosted=True)
@@ -200,10 +213,11 @@ def hosted_block_reason(db: Session, user_id) -> Optional[str]:
         VoximplantChildAccount.is_hosted.is_(False),
     ).first()
     if row and row.is_verified:
-        return ("У клиента свой верифицированный аккаунт телефонии (ИП / ООО) — "
-                "номера Voicyfy для физлиц ему не подключаются")
+        return ("У клиента свой верифицированный аккаунт телефонии (ИП / ООО) — нажмите «Включить режим физлица», "
+                "чтобы переключить его на номера Voicyfy")
     if row and row.phone_numbers:
-        return "На собственном аккаунте телефонии клиента уже есть номера — перенесите или удалите их"
+        return ("На своём аккаунте телефонии клиента есть номера — нажмите «Включить режим физлица», "
+                "номера своего аккаунта при этом отключатся")
     return "Аккаунт физлица ещё не заведён — заведётся, когда клиент откроет «Телефонию»"
 
 

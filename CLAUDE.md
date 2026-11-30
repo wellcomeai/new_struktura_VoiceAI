@@ -953,8 +953,12 @@ Voximplant аккаунта, где идёт звонок (физлица и т�
   **Одобренное физлицо без hosted-записи** (свой неверифицированный аккаунт после «Подключить как ИП / ООО» или
   одобрение до готовности аккаунта администратора) раньше навсегда оставалось на своём аккаунте: `/status` отдавал
   его как подключённый, и `telephony-verification.js` (`onStatus`) не доходил до `/hosted/status`. Теперь `/status`
-  сам вызывает `hosted_numbers.switch_to_hosted_if_approved` (тот же `ensure_hosted_account`); повторное «Выдать»
-  для уже одобренного тоже пробует завести запись. `users.individual_verification_allowed` (колонка —
+  сам вызывает `hosted_numbers.switch_to_hosted_if_approved` (тот же `ensure_hosted_account`).
+  **Кнопка админки переключает принудительно** (`ensure_hosted_account(force=True)` в `grant_without_documents`):
+  и верифицированный аккаунт ИП / ООО, и аккаунт с номерами переводятся в hosted; номера своего аккаунта удаляются из
+  нашей базы (в Voximplant остаются на аккаунте клиента, список — `hosted_backup["own_numbers"]`), звонки на них больше
+  не обслуживаются. Одобрение из бота и `/status` переключают только неверифицированный аккаунт без номеров.
+  Состояния кнопки: «Выдать верификацию физлица» → у одобренного без режима — «Включить режим физлица» → «Забрать». `users.individual_verification_allowed` (колонка —
   `ensure_individual_verification_access_column`) — пометка выдачи; она же открывает подачу анкеты при
   `INDIVIDUAL_VERIFICATION_DISABLED` (`_new_individual_blocked(v, user)`).
 
