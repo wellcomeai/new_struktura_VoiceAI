@@ -83,6 +83,9 @@ from backend.schemas.assistant import OPENAI_VOICES
 # выбирают в UI (YANDEX_VOICES в agent/instructions-voice.js); старые голоса
 # (YANDEX_VOICES в yandex_assistants.py) остаются допустимыми у прежних агентов.
 from backend.models.yandex_assistant import LIVE_TTS_VOICES as _YANDEX_LIVE_VOICES
+from backend.models.yandex_assistant import (
+    DEFAULT_YANDEX_SILENCE_MS, YANDEX_SILENCE_MIN_MS, YANDEX_SILENCE_MAX_MS,
+)
 from backend.api.yandex_assistants import YANDEX_VOICES as _YANDEX_LEGACY_VOICES
 YANDEX_VOICES = list(_YANDEX_LIVE_VOICES.keys()) + list(_YANDEX_LEGACY_VOICES)
 GEMINI_VOICES = [
@@ -231,6 +234,8 @@ class AgentCreateRequest(BaseModel):
     fish_voice_id: Optional[str] = Field(None, max_length=255)
     fish_model: Optional[str] = None
     fish_latency: Optional[str] = None
+    # Яндекс: пауза перед ответом (VAD silence_duration_ms), мс
+    silence_duration_ms: Optional[int] = Field(None, ge=YANDEX_SILENCE_MIN_MS, le=YANDEX_SILENCE_MAX_MS)
 
 
 class AgentUpdateRequest(BaseModel):
@@ -258,6 +263,8 @@ class AgentUpdateRequest(BaseModel):
     fish_voice_id: Optional[str] = Field(None, max_length=255)
     fish_model: Optional[str] = None
     fish_latency: Optional[str] = None
+    # Яндекс: пауза перед ответом (VAD silence_duration_ms), мс
+    silence_duration_ms: Optional[int] = Field(None, ge=YANDEX_SILENCE_MIN_MS, le=YANDEX_SILENCE_MAX_MS)
 
 
 class AgentChatRequest(BaseModel):
@@ -453,7 +460,8 @@ def ensure_agent_voice_default_functions(db: Session) -> int:
 def _create_voice_assistant(assistant_type: str, name: str, user_id, db,
                             voice=None, cartesia_voice_id=None, voice_speed=None,
                             voice_additional_instructions=None,
-                            fish_voice_id=None, fish_model=None, fish_latency=None):
+                            fish_voice_id=None, fish_model=None, fish_latency=None,
+                            silence_duration_ms=None):
     """Create a voice assistant of the given type with the hardcoded base prompt.
 
     voice — имя голоса для gemini/openai/yandex; для cartesia используются
@@ -495,6 +503,7 @@ def _create_voice_assistant(assistant_type: str, name: str, user_id, db,
             id=uuid.uuid4(), user_id=user_id, name=f"{name} Voice",
             system_prompt=prompt, model=DEFAULT_YANDEX_MODEL,
             voice=yandex_voice, language="ru",
+            silence_duration_ms=silence_duration_ms or DEFAULT_YANDEX_SILENCE_MS,
             greeting_message="", is_active=True, is_public=False,
             temperature=0.7, max_tokens=4000,
             functions=_default_voice_functions(),
@@ -732,6 +741,11 @@ def _agent_to_dict(agent: AgentConfig) -> dict:
         "fish_voice_id": getattr(voice, "fish_voice_id", None),
         "fish_model": getattr(voice, "fish_model", None),
         "fish_latency": getattr(voice, "fish_latency", None),
+        # Яндекс: пауза перед ответом (VAD), мс
+        "silence_duration_ms": (
+            (getattr(voice, "silence_duration_ms", None) or DEFAULT_YANDEX_SILENCE_MS)
+            if agent.assistant_type == "yandex" else None
+        ),
         "name": agent.name,
         "is_active": agent.is_active,
         "orchestrator_model": agent.orchestrator_model,
@@ -859,6 +873,7 @@ def create_agent(
         fish_voice_id=body.fish_voice_id,
         fish_model=body.fish_model,
         fish_latency=body.fish_latency,
+        silence_duration_ms=body.silence_duration_ms,
     )
 
     # 7. Create the AgentConfig (uses_hardcoded_prompt = TRUE, no orchestrator_prompt)
@@ -948,6 +963,7 @@ async def update_agent(
             fish_voice_id=update_data.get("fish_voice_id"),
             fish_model=update_data.get("fish_model"),
             fish_latency=update_data.get("fish_latency"),
+            silence_duration_ms=update_data.get("silence_duration_ms"),
         )
         agent.gemini_assistant_id = None
         agent.openai_assistant_id = None
@@ -1040,6 +1056,7 @@ async def update_agent(
     voice_touched = any(k in update_data for k in (
         "voice", "cartesia_voice_id", "voice_speed",
         "fish_voice_id", "fish_model", "fish_latency",
+        "silence_duration_ms",
     ))
     if voice_touched:
         va = _resolve_voice_assistant(db, agent)
@@ -1050,6 +1067,8 @@ async def update_agent(
                     if not _is_valid_voice(agent.assistant_type, new_voice):
                         raise HTTPException(status_code=400, detail="invalid_voice")
                     va.voice = new_voice
+                if agent.assistant_type == "yandex" and update_data.get("silence_duration_ms"):
+                    va.silence_duration_ms = update_data["silence_duration_ms"]
             elif agent.assistant_type == "cascade":
                 # Каскад хранит голос в tts_voice (VoxTTS), не в .voice.
                 new_voice = update_data.get("voice")

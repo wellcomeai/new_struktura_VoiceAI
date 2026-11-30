@@ -1138,7 +1138,10 @@ Alembic (`alembic/env.py`) — тот же `lock_timeout` и `connect_timeout`. 
   `/api/yandex-assistants` принимает 200–1500, пресеты кабинета 300/500/800 (`YANDEX_SILENCE_PRESETS`, блок «Пауза
   перед ответом» в редакторе `voice-assistants.html`). `/config` и `/outbound-config` отдают её полем `vad_silence_ms`,
   которое сценарии v3.0 / v2.0 уже читали (`CONFIG.vad_silence_ms`) — сценарии не менялись. `threshold` не
-  настраивается (0.5 в сценариях). У агента с голосом Яндекса паузы в настройках нет — работает 500 мс.
+  настраивается (0.5 в сценариях). Агент: поле `silence_duration_ms` в `POST /api/agent/create` и `PUT /api/agent`
+  (пишется в его Яндекс-ассистента, `GET` отдаёт его только при `assistant_type=yandex`), в UI — селект «Пауза перед
+  ответом» под голосом в мастере и настройках агента (`voiceControlHtml` / `readVoiceBody`, `YANDEX_SILENCE_OPTIONS`
+  в `agent/instructions-voice.js`).
 
 ## Админка: номера физлиц и списания Voximplant (ветка 2611-2026)
 

@@ -134,6 +134,9 @@ const YANDEX_VOICES = ['sofia','vera','irina','sergey','vasily','denis'];
 const YANDEX_LEGACY_MALE = ['alexander','anton','kirill','filipp','ermil','zahar','madi_ru'];
 const YANDEX_VOICE_NAMES = { sofia:'Софья', vera:'Вера', irina:'Ирина', sergey:'Сергей', vasily:'Василий', denis:'Денис' };
 const VOICE_DEFAULTS = { gemini:'Kore', openai:'alloy', yandex:'sofia', cascade:'Anna' };
+// Яндекс: пауза перед ответом (VAD) — YANDEX_SILENCE_PRESETS в backend/models/yandex_assistant.py
+const YANDEX_SILENCE_OPTIONS = [[300,'Быстрая — 300 мс'],[500,'Сбалансированная — 500 мс'],[800,'Терпеливая — 800 мс']];
+const YANDEX_SILENCE_DEFAULT = 500;
 // Голоса каскада (должны совпадать с CASCADE_VOICES в backend/api/grok_assistants.py):
 // Анна и Сергей — VoxTTS, остальные — Inworld (провайдер клиенту не показываем).
 // [id, имя, пол, описание]
@@ -298,11 +301,23 @@ function voiceControlHtml(type, cur, ids){
     const g = GENDER_INFO[voiceMeta(type,x).gender] || GENDER_INFO.n;
     return `<option value="${x}" ${x===v?'selected':''}>${esc(voiceLabel(type, x))} · ${g.label.toLowerCase()}</option>`;
   }).join('');
+  let silenceHtml = '';
+  if(type==='yandex'){
+    const sil = cur.silence_duration_ms || YANDEX_SILENCE_DEFAULT;
+    const known = YANDEX_SILENCE_OPTIONS.some(o => o[0]===sil);
+    const silOpts = YANDEX_SILENCE_OPTIONS.concat(known ? [] : [[sil, sil + ' мс']])
+      .map(([ms,l]) => `<option value="${ms}" ${ms===sil?'selected':''}>${l}</option>`).join('');
+    silenceHtml = `<div class="form-group">
+      <label class="form-label">Пауза перед ответом</label>
+      <select class="form-select" id="${ids.sil}">${silOpts}</select>
+      <div class="form-hint">Сколько тишины агент ждёт после фразы собеседника, прежде чем ответить. Меньше пауза — быстрее ответ, но агент чаще перебивает, если человек задумался.</div>
+    </div>`;
+  }
   return `<div class="form-group">
       <label class="form-label">Голос</label>
       <select class="form-select" id="${ids.voice}" onchange="updateVoicePreview(this,'${ids.desc}','${type}')">${opts}</select>
       <div class="voice-preview" id="${ids.desc}">${voicePreviewHtml(type, v)}</div>
-    </div>`;
+    </div>${silenceHtml}`;
 }
 
 // Считать выбранный голос в объект для тела запроса.
@@ -330,11 +345,16 @@ function readVoiceBody(type, ids){
     };
   }
   const vEl = document.getElementById(ids.voice);
-  return { voice: vEl ? vEl.value : null };
+  const body = { voice: vEl ? vEl.value : null };
+  if(type==='yandex'){
+    const sEl = document.getElementById(ids.sil);
+    if(sEl) body.silence_duration_ms = parseInt(sEl.value, 10) || YANDEX_SILENCE_DEFAULT;
+  }
+  return body;
 }
 
-const I_VOICE_IDS = { voice:'i-voice', vid:'i-cartesia-voice-id', spd:'i-voice-speed', spdv:'i-voice-speed-val', desc:'i-voice-desc', fvid:'i-fish-voice-id', flat:'i-fish-latency' };
-const W_VOICE_IDS = { voice:'w-voice', vid:'w-cartesia-voice-id', spd:'w-voice-speed', spdv:'w-voice-speed-val', desc:'w-voice-desc', fvid:'w-fish-voice-id', flat:'w-fish-latency' };
+const I_VOICE_IDS = { voice:'i-voice', vid:'i-cartesia-voice-id', spd:'i-voice-speed', spdv:'i-voice-speed-val', desc:'i-voice-desc', fvid:'i-fish-voice-id', flat:'i-fish-latency', sil:'i-yandex-silence' };
+const W_VOICE_IDS = { voice:'w-voice', vid:'w-cartesia-voice-id', spd:'w-voice-speed', spdv:'w-voice-speed-val', desc:'w-voice-desc', fvid:'w-fish-voice-id', flat:'w-fish-latency', sil:'w-yandex-silence' };
 
 // ════════════════ ГОЛОСОВАЯ МОДЕЛЬ (смена типа в модалке настроек) ════════════════
 // Смена типа пересоздаёт голосового ассистента на бэкенде (PUT /api/agent/ с
@@ -383,7 +403,7 @@ function iSelectType(type){
   const cur = agentData.assistant_type || 'gemini';
   // Голосовые настройки — текущие, если вернулись на текущую модель, иначе по умолчанию для новой
   const voiceState = type === cur
-    ? { voice: agentData.voice, cartesia_voice_id: agentData.cartesia_voice_id, voice_speed: agentData.voice_speed, fish_voice_id: agentData.fish_voice_id, fish_latency: agentData.fish_latency }
+    ? { voice: agentData.voice, cartesia_voice_id: agentData.cartesia_voice_id, voice_speed: agentData.voice_speed, fish_voice_id: agentData.fish_voice_id, fish_latency: agentData.fish_latency, silence_duration_ms: agentData.silence_duration_ms }
     : {};
   document.getElementById('i-voice-group').innerHTML = voiceControlHtml(type, voiceState, I_VOICE_IDS);
 }
@@ -406,6 +426,7 @@ function openInstructionsModal(){
       voice_speed: agentData.voice_speed,
       fish_voice_id: agentData.fish_voice_id,
       fish_latency: agentData.fish_latency,
+      silence_duration_ms: agentData.silence_duration_ms,
     },
     I_VOICE_IDS
   );

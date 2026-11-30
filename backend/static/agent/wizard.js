@@ -126,7 +126,7 @@ function drawStep0(c){
     <div class="wizard-actions"><div></div><button class="btn btn-primary" ${canNext?'':'disabled'} onclick="wizardStep=1;renderWizard()">Далее <i class="fas fa-arrow-right"></i></button></div>`;
 }
 
-function selectType(t){ wizardData.assistant_type=t; wizardData.voice=null; wizardData.cartesia_voice_id=null; wizardData.voice_speed=null; wizardData.fish_voice_id=null; wizardData.fish_latency=null; persistWizard(); drawStep0(document.getElementById('wizard-content')); }
+function selectType(t){ wizardData.assistant_type=t; wizardData.voice=null; wizardData.cartesia_voice_id=null; wizardData.voice_speed=null; wizardData.fish_voice_id=null; wizardData.fish_latency=null; wizardData.silence_duration_ms=null; persistWizard(); drawStep0(document.getElementById('wizard-content')); }
 
 async function saveWizardKeys(type){
   const ks = keyState(type);
@@ -186,7 +186,7 @@ async function renderModelStep(c){
   if(!wizardData.orchestrator_model && orchestratorModels.length){ const def=orchestratorModels.find(m=>m.is_default); wizardData.orchestrator_model = def?def.slug:orchestratorModels[0].slug; }
   c.innerHTML = `<h2>Модель и голос</h2><p class="wz-lead">Модель оркестратора управляет агентом: ставит задачи, планирует звонки и сообщения, разбирает разговоры, отвечает вам в чате. Голос — то, чем агент говорит в звонке. Биллинг включён в подписку Voicyfy.</p>
     <div class="form-group"><label class="form-label">Модель</label><select class="form-select" id="w-model">${modelOptionsHtml(orchestratorModels, wizardData.orchestrator_model)}</select><div class="form-hint" id="w-model-desc"></div></div>
-    ${voiceControlHtml(wizardData.assistant_type || 'gemini', { voice: wizardData.voice, cartesia_voice_id: wizardData.cartesia_voice_id, voice_speed: wizardData.voice_speed, fish_voice_id: wizardData.fish_voice_id, fish_latency: wizardData.fish_latency }, W_VOICE_IDS)}
+    ${voiceControlHtml(wizardData.assistant_type || 'gemini', { voice: wizardData.voice, cartesia_voice_id: wizardData.cartesia_voice_id, voice_speed: wizardData.voice_speed, fish_voice_id: wizardData.fish_voice_id, fish_latency: wizardData.fish_latency, silence_duration_ms: wizardData.silence_duration_ms }, W_VOICE_IDS)}
     <div class="form-group"><label class="form-label">Инструкции для голосового агента</label><textarea class="form-textarea" id="w-voice-instr" rows="4" placeholder="Например: «говори коротко, не дави», «если спросят про цену — назови диапазон».">${esc(wizardData.voice_additional_instructions||'')}</textarea><div class="form-hint">Правила поведения именно в живом разговоре по телефону. Опционально.</div></div>
     <div class="wizard-actions"><button class="btn btn-secondary" onclick="wizardBack()"><i class="fas fa-arrow-left"></i> Назад</button><button class="btn btn-primary" onclick="submitCreate()"><i class="fas fa-rocket"></i> Создать агента</button></div>`;
   const ms=document.getElementById('w-model'); const upd=()=>{ const m=orchestratorModels.find(x=>x.slug===ms.value); document.getElementById('w-model-desc').innerHTML=modelHintHtml(m); wizardData.orchestrator_model=ms.value; persistWizard(); }; ms.onchange=upd; upd();
@@ -223,6 +223,7 @@ async function renderCreation(c){
     voice_speed: wizardData.voice_speed||null,
     fish_voice_id: wizardData.fish_voice_id||null,
     fish_latency: wizardData.fish_latency||null,
+    silence_duration_ms: wizardData.silence_duration_ms||null,
   };
   try{
     const r = await apiFetch(API + '/create', { method:'POST', body:JSON.stringify(body) });

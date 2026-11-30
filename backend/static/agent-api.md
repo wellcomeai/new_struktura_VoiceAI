@@ -656,6 +656,7 @@ curl -X POST https://voicyfy.ru/api/agent/create \
 | `fish_voice_id` | string | нет | Голос Fish Audio: id из списка ниже или свой `reference_id` с fish.audio; пусто — голос по умолчанию |
 | `fish_model` | string | нет | Модель Fish: `s2.1-pro` (по умолчанию), `s2-pro`, `s1`, `s2.1-pro-free` |
 | `fish_latency` | string | нет | Режим задержки Fish: `low` \| `balanced` (по умолчанию) \| `normal` |
+| `silence_duration_ms` | int 200–1500 | нет | Только `yandex`: пауза перед ответом, мс — сколько тишины ждать после фразы собеседника (по умолчанию 500; в кабинете 300 / 500 / 800) |
 | `cartesia_voice_id` | string | нет | ID голоса Cartesia (только для `cartesia`) |
 | `voice_speed` | float 0.5–1.5 | нет | Скорость речи (Cartesia и Fish) |
 
@@ -774,7 +775,7 @@ yandex — `sofia`.
 `inbound_first_phrase`, `working_hours_start`, `working_hours_end`,
 `default_caller_id`, `webhook_url`, `voice`, `cartesia_voice_id`,
 `voice_speed`, `fish_voice_id`, `fish_model`, `fish_latency`,
-`has_knowledge_base`, `kb_name`, `kb_char_count`, `created_at`, `updated_at`.
+`silence_duration_ms` (только у агента на Яндексе), `has_knowledge_base`, `kb_name`, `kb_char_count`, `created_at`, `updated_at`.
 
 Плюс `assistant_id` и идентификатор голосового ассистента того провайдера,
 который выбран: `fish_assistant_id`, `gemini_assistant_id`,
