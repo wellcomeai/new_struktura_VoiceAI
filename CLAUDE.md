@@ -1164,3 +1164,12 @@ Alembic (`alembic/env.py`) — тот же `lock_timeout` и `connect_timeout`. 
   аккаунта администратора с фильтром `local_number` за 90 дней (при ошибке ключа — через родительский аккаунт),
   направление, собеседник, длительность, себестоимость (звонок + ресурсы + запись), ссылка на запись. В UI — модалка
   по клику на номер / «Звонки»; время Voximplant (UTC) показывается в местном.
+
+## Исходящие Gemini-агентов через outbound_gemini (ветка 3011-2026)
+
+Агент обзвона и публичный API звонили Gemini-ассистентом через общий `outbound_crm` (в `OUTBOUND_RULE_BY_TYPE`
+не было `gemini`), а страница «Исходящие» — через `outbound_gemini`. У физлица (hosted, правила аккаунта
+администратора) `outbound_crm` завершался за ~1 с без набора (`/log` с `Script Duration: 0s`), ручные звонки
+работали. Теперь `gemini` → `outbound_gemini`, при отсутствии правила — откат на `outbound_crm`
+(`OUTBOUND_RULE_FALLBACK_TO_DEFAULT`). Не проверено, читает ли `outbound_gemini` контекст CRM из `customData`
+(`contact_name`, `task_title`, `task_description`, `custom_greeting`) — исходника сценария в репозитории нет.

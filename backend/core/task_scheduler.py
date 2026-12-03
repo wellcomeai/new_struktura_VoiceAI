@@ -85,16 +85,20 @@ _wallet_notified_at: Dict[str, datetime] = {}
 # общий outbound_crm ни того, ни другого не умеет. OpenAI — outbound_openai
 # (GPT-Live, контекст CRM из customData). Яндекс — outbound_yandex v2.0
 # (Speech Realtime Max TTS Live, голоса LiveTTS, контекст CRM из customData).
+# Gemini — outbound_gemini: тот же сценарий, что у страницы «Исходящие»
+# (/start-outbound-call). Через outbound_crm звонки Gemini-агентов у физлиц
+# (hosted, правила аккаунта администратора) обрывались за ~1 с без набора.
 OUTBOUND_RULE_BY_TYPE = {
     "cascade": "outbound_cascade",
     "fish": "outbound_fish",
+    "gemini": "outbound_gemini",
     "openai": "outbound_openai",
     "yandex": "outbound_yandex",
 }
 DEFAULT_OUTBOUND_RULE = "outbound_crm"
 # Типы, у которых outbound_crm остаётся запасным, пока своё правило не
 # заведено на дочернем аккаунте (раскатка /admin/setup-*-scenarios-stream).
-OUTBOUND_RULE_FALLBACK_TO_DEFAULT = {"openai", "yandex"}
+OUTBOUND_RULE_FALLBACK_TO_DEFAULT = {"openai", "yandex", "gemini"}
 
 
 def _parse_utc(value) -> Optional[datetime]:
