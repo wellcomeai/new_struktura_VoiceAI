@@ -1173,3 +1173,12 @@ Alembic (`alembic/env.py`) — тот же `lock_timeout` и `connect_timeout`. 
 работали. Теперь `gemini` → `outbound_gemini`, при отсутствии правила — откат на `outbound_crm`
 (`OUTBOUND_RULE_FALLBACK_TO_DEFAULT`). Не проверено, читает ли `outbound_gemini` контекст CRM из `customData`
 (`contact_name`, `task_title`, `task_description`, `custom_greeting`) — исходника сценария в репозитории нет.
+
+## Смена голоса агента во время разбора звонка (ветка 3011-2026)
+
+`PUT /api/agent` со сменой голоса удаляет прежнего ассистента и переносит задачи на нового в одной транзакции.
+Если в это время фоновый разбор звонка ставил задачу (`create_agent_task`), он брал id ещё старого ассистента и
+INSERT падал по FK `tasks_*_assistant_id_fkey` — повторный звонок терялся. `retry_on_stale_assistant` в
+`agent_tools.py` (на `fn_create_agent_task` и `fn_trigger_immediate_call`) ловит только эту ошибку, делает
+rollback (объекты сессии сбрасываются, агент перечитывается) и повторяет вызов один раз. Годится только для
+функций с одним commit в конце; массовые постановки (`bulk_schedule_*`) не обёрнуты.

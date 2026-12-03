@@ -301,6 +301,43 @@ def assistant_task_kwargs(agent_config) -> dict:
     return {"gemini_assistant_id": vid}
 
 
+def _is_stale_assistant_fk(exc: Exception) -> bool:
+    """IntegrityError по FK голосового ассистента в tasks (ассистента только что удалили)."""
+    from sqlalchemy.exc import IntegrityError
+    if not isinstance(exc, IntegrityError):
+        return False
+    text = str(getattr(exc, "orig", exc))
+    return "tasks_" in text and "assistant_id_fkey" in text
+
+
+def retry_on_stale_assistant(fn):
+    """
+    Смена голоса агента (PUT /api/agent) удаляет прежнего ассистента и переносит
+    задачи на нового в одной транзакции. Если в это время фоновый разбор звонка
+    ставит задачу, он берёт id ещё старого ассистента и INSERT падает по FK
+    (tasks_*_assistant_id_fkey) — задача терялась. Повторяем один раз: rollback
+    сбрасывает загруженные объекты сессии, и функция перечитывает агента уже с
+    новым ассистентом. Подходит только функциям с одним commit в конце.
+    """
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            if not _is_stale_assistant_fk(e):
+                raise
+            db = kwargs.get("db") or next((a for a in args if isinstance(a, Session)), None)
+            if db is None:
+                raise
+            logger.warning(f"[AGENT-TOOLS] {fn.__name__}: voice assistant was replaced meanwhile, retrying once")
+            safe_rollback(db)
+            return await fn(*args, **kwargs)
+
+    return wrapper
+
+
 def to_chat_completions_tools(tools: list) -> list:
     """
     Конвертирует tools из формата OpenAI Responses API (flat:
@@ -2607,6 +2644,7 @@ async def fn_create_agent_contact(args: dict, agent_config_id: str, user_id: str
     return {"ok": True, "contact_id": str(contact.id), "phone": contact.phone, "name": contact.name}
 
 
+@retry_on_stale_assistant
 async def fn_create_agent_task(args: dict, user_id: str, agent_config_id: str, db: Session, channel: str = "call") -> dict:
     """
     Создать агентскую задачу. channel="call" (дефолт) — задача на звонок,
@@ -3932,6 +3970,7 @@ async def fn_bulk_cancel_calls(args: dict, user_id: str, agent_config_id: str, d
     }
 
 
+@retry_on_stale_assistant
 async def fn_trigger_immediate_call(args: dict, user_id: str, agent_config_id: str, db: Session) -> dict:
     """
     Создать задачу на немедленный звонок. Ночью (вне рабочих часов агента)
