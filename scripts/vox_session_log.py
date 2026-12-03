@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(line_buffering=True)
 
 import backend.core.config  # noqa: E402,F401  (первым, как в app.py)
+import logging  # noqa: E402
 import httpx  # noqa: E402
 from backend.core.config import settings  # noqa: E402
 from backend.db.session import SessionLocal  # noqa: E402
@@ -30,6 +31,8 @@ from backend.models.agent_call import AgentCall  # noqa: E402
 from backend.models.voximplant_child import VoximplantChildAccount  # noqa: E402
 
 API = "https://api.voximplant.com/platform_api"
+# Ключи идут в теле POST, а не в URL; httpx-логи URL всё равно глушим
+logging.getLogger("httpx").setLevel(logging.WARNING)
 LOG_TAIL_LINES = 120
 LOG_KEYWORDS = ("error", "exception", "fail", "config", "callpstn", "disconnect",
                 "terminat", "hangup", "outbound", "gemini", "❌", "⚠")
@@ -46,12 +49,12 @@ def call_history(account: VoximplantChildAccount, session_id: str) -> dict:
         "with_other_resources": "true",
     }
     with httpx.Client(timeout=20.0) as client:
-        data = client.get(f"{API}/GetCallHistory", params=params).json()
+        data = client.post(f"{API}/GetCallHistory", data=params).json()
         if (data.get("error") or {}).get("code") == 100 and settings.VOXIMPLANT_PARENT_ACCOUNT_ID:
             params.update(account_id=settings.VOXIMPLANT_PARENT_ACCOUNT_ID,
                           api_key=settings.VOXIMPLANT_PARENT_API_KEY,
                           child_account_id=account.vox_account_id)
-            data = client.get(f"{API}/GetCallHistory", params=params).json()
+            data = client.post(f"{API}/GetCallHistory", data=params).json()
     return data
 
 
