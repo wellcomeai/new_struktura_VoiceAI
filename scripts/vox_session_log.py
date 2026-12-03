@@ -5,6 +5,8 @@
     python3 scripts/vox_session_log.py --email user@example.com     # последние 5 звонков агента
     python3 scripts/vox_session_log.py --email user@example.com -n 10
     python3 scripts/vox_session_log.py 5309771996                   # конкретная сессия (call_session_history_id)
+    python3 scripts/vox_session_log.py --email user@example.com --recent 10
+        # последние сессии аккаунта (и ручные «Исходящие», и звонки агента) — кратко, без логов
 
 Печатает: правило и сценарий, длительность сессии, ноги звонка (набрали ли номер,
 с какого caller_id, чем закончилось) и хвост лога сессии VoxEngine (ошибки сценария,
@@ -116,6 +118,40 @@ def show_session(account: VoximplantChildAccount, session_id: str) -> None:
         print("   ссылки на лог нет")
 
 
+def recent_sessions(account: VoximplantChildAccount, count: int) -> None:
+    """Короткая сводка последних сессий аккаунта: правило, номер, итог ноги."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    params = {
+        "account_id": account.vox_account_id,
+        "api_key": account.vox_api_key,
+        "from_date": (now - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"),
+        "to_date": (now + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        "count": count,
+        "with_calls": "true",
+        "desc_order": "true",
+    }
+    with httpx.Client(timeout=20.0) as client:
+        data = client.post(f"{API}/GetCallHistory", data=params).json()
+    if "error" in data:
+        print(f"Voximplant ошибка: {data['error']}")
+        return
+    for s in data.get("result") or []:
+        try:
+            custom = json.loads(s.get("custom_data") or "{}")
+        except (ValueError, TypeError):
+            custom = {}
+        legs = s.get("calls") or []
+        leg_info = "; ".join(
+            f"{'вход' if c.get('incoming') else 'исход'} {c.get('local_number')}→{c.get('remote_number')} "
+            f"{c.get('duration')}c ok={c.get('successful')}"
+            for c in legs
+        ) or "ног нет"
+        print(f"{s.get('start_date')}  session={s.get('call_session_history_id')}  "
+              f"rule={s.get('rule_name')}  phone={custom.get('phone_number', '-')}  "
+              f"task={str(custom.get('task_title') or custom.get('task') or '')[:40]!r}  | {leg_info}")
+
+
 def account_for_user(db, user_id):
     return db.query(VoximplantChildAccount).filter(
         VoximplantChildAccount.user_id == user_id
@@ -127,6 +163,8 @@ def main() -> None:
     ap.add_argument("sessions", nargs="*", help="call_session_history_id")
     ap.add_argument("--email", help="владелец: взять последние звонки его агента")
     ap.add_argument("-n", type=int, default=5, help="сколько последних звонков агента (с --email)")
+    ap.add_argument("--recent", type=int, default=0,
+                    help="показать N последних сессий аккаунта (ручные и агента), без логов")
     args = ap.parse_args()
 
     db = SessionLocal()
@@ -136,6 +174,12 @@ def main() -> None:
             user = db.query(User).filter(User.email.ilike(args.email.strip())).first()
             if not user:
                 sys.exit(f"Пользователь {args.email} не найден")
+        if user and args.recent:
+            acc = account_for_user(db, user.id)
+            if not acc:
+                sys.exit("У пользователя нет аккаунта телефонии")
+            recent_sessions(acc, args.recent)
+            return
         sessions = list(args.sessions)
         if user and not sessions:
             rows = (db.query(AgentCall)
