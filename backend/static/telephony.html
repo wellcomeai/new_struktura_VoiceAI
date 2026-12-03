@@ -2977,7 +2977,30 @@
       }
       
       // Подключение телефонии
+      // Вкладку для Voximplant открываем прямо в клике, до запросов: /setup создаёт
+      // аккаунт, сценарии и правила десятки секунд, и window.open после такого await
+      // браузер молча блокирует — верификация ИП / ООО «не открывалась».
+      function openPendingTab() {
+        const tab = window.open('', '_blank');
+        if (tab) { try { tab.opener = null; } catch (e) { /* ignore */ } }
+        return tab;
+      }
+
+      function sendTabTo(tab, url) {
+        if (tab && !tab.closed) {
+          tab.location.href = url;
+        } else if (window.VF && VF.toast) {
+          VF.toast('Браузер заблокировал новую вкладку', {
+            type: 'warning', duration: 0, actionLabel: 'Открыть верификацию',
+            action: () => window.open(url, '_blank'),
+          });
+        } else {
+          window.location.href = url;
+        }
+      }
+
       setupTelephonyBtn.addEventListener('click', async () => {
+        const tab = openPendingTab();
         try {
           setLoading(true);
           const verificationType = document.getElementById('verification-type-setup').value;
@@ -2989,12 +3012,16 @@
           showNotification(result.message, 'success');
           
           if (result.verification_url) {
-            window.open(result.verification_url, '_blank');
+            sendTabTo(tab, result.verification_url);
+          } else {
+            if (tab && !tab.closed) tab.close();
+            showNotification('Ссылку на верификацию получить не удалось — нажмите «Верификация»', 'warning');
           }
           
           await loadTelephonyStatus();
           
         } catch (error) {
+          if (tab && !tab.closed) tab.close();
           showNotification(error.message || 'Ошибка подключения телефонии', 'error');
         } finally {
           setLoading(false);
@@ -3044,22 +3071,12 @@
         // браузер (особенно Safari) молча блокирует как всплывающее окно.
         // Ссылку подставляем, когда она придёт; не открылась вкладка — даём
         // ссылку кнопкой в уведомлении.
-        const tab = window.open('', '_blank');
-        if (tab) { try { tab.opener = null; } catch (e) { /* ignore */ } }
+        const tab = openPendingTab();
         try {
           setLoading(true);
           const result = await api.get(`/telephony/verification-url?verification_type=${selectedVerificationType}`);
           if (!result.url) throw new Error('Voximplant не вернул ссылку на верификацию');
-          if (tab && !tab.closed) {
-            tab.location.href = result.url;
-          } else if (window.VF && VF.toast) {
-            VF.toast('Браузер заблокировал новую вкладку', {
-              type: 'warning', duration: 0, actionLabel: 'Открыть верификацию',
-              action: () => window.open(result.url, '_blank'),
-            });
-          } else {
-            window.location.href = result.url;
-          }
+          sendTabTo(tab, result.url);
         } catch (error) {
           if (tab && !tab.closed) tab.close();
           showNotification(error.message || 'Ошибка получения ссылки', 'error');
