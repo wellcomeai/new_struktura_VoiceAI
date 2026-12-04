@@ -414,6 +414,7 @@ def _default_voice_functions():
         {"name": "send_sms", "description": "Отправить SMS клиенту во время звонка (адрес, ссылка, код, реквизиты)."},
         {"name": "hangup_call", "description": "Завершить телефонный звонок, когда разговор окончен или по просьбе клиента."},
         {"name": "read_google_sheet", "description": "Прочитать Google-таблицу по ссылке из инструкций (прайс, наличие, расписание) и найти нужные строки."},
+        {"name": "api_request", "description": "HTTP-запрос к внешнему API из инструкций (статус заказа, наличие, запись в CRM)."},
     ]
 
 
@@ -442,7 +443,7 @@ def _voice_ensure_function(va, name: str, description: str) -> bool:
 def ensure_agent_voice_default_functions(db: Session) -> int:
     """
     Дописывает голосовым ассистентам всех агентов недостающие функции из
-    _default_voice_functions (чтение Google-таблиц появилось позже остальных).
+    _default_voice_functions (чтение Google-таблиц и api_request появились позже остальных).
     Идемпотентно; вызывается на старте из app.py. Возвращает число изменённых ассистентов.
     """
     changed = 0
