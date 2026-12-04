@@ -321,6 +321,8 @@
             <tbody>
               <tr><td><span class="param-name">hangup_call</span></td><td>Завершить звонок с прощальной фразой</td><td></td></tr>
               <tr><td><span class="param-name">send_sms</span></td><td>SMS клиенту прямо во время звонка (адрес, ссылка, код)</td><td></td></tr>
+              <tr><td><span class="param-name">read_google_sheet</span></td><td>Прочитать Google-таблицу по ссылке из инструкций голосового агента (прайс, наличие, расписание)</td><td>таблица открыта по ссылке</td></tr>
+              <tr><td><span class="param-name">api_request</span></td><td>HTTP-запрос к внешнему API во время разговора (статус заказа, наличие, запись в CRM). Адрес и ключ — строками <code>API URL:</code>, <code>API Key:</code>, <code>API Header: Имя: значение</code> в инструкциях голосового агента; ключ подставляет сервер</td><td>API описан в инструкциях</td></tr>
               <tr><td><span class="param-name">search_pinecone</span></td><td>Поиск по базе знаний во время разговора</td><td>создана база</td></tr>
               <tr><td><span class="param-name">google_calendar_create_event / find_events</span></td><td>Записать на встречу / посмотреть календарь</td><td>коннектор</td></tr>
               <tr><td><span class="param-name">gmail_send_email / fetch_emails</span></td><td>Отправить/прочитать письмо с Gmail владельца</td><td>коннектор</td></tr>
