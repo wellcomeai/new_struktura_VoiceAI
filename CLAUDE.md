@@ -1194,3 +1194,37 @@ INSERT падал по FK `tasks_*_assistant_id_fkey` — повторный з�
 `agent_tools.py` (на `fn_create_agent_task` и `fn_trigger_immediate_call`) ловит только эту ошибку, делает
 rollback (объекты сессии сбрасываются, агент перечитывается) и повторяет вызов один раз. Годится только для
 функций с одним commit в конце; массовые постановки (`bulk_schedule_*`) не обёрнуты.
+
+## Путь телефонии: ИП / ООО или физлицо (ветка 3011-2026)
+
+Одобренное физлицо без hosted-записи (перевод в режим Voicyfy не удался: свой аккаунт с номерами, аккаунт
+администратора не готов) получало от `/status` свой аккаунт Voximplant — и «Пополнить баланс» вёл в биллинг Voximplant.
+Теперь режим не выводится на месте: `backend/services/telephony_path.py` (`classify(row, verification)` — чистая функция,
+порядок проверок и есть правило) отдаёт один путь, `/status` — полем `path` (+ `path_reason` для conflict):
+
+| path | кто | «Пополнить» | «Верификация» | номера |
+|---|---|---|---|---|
+| `none` | ничего не начато | — | выбор ИП / физлицо | — |
+| `company_pending` | свой аккаунт, верификация не завершена | Voximplant | Voximplant | — |
+| `company` | свой аккаунт верифицирован (ИП / ООО и физлица, верифицированные в самом Voximplant) | Voximplant | скрыта | Voximplant |
+| `individual_pending` | анкета физлица подана / на доработке | — | статус анкеты | — |
+| `individual` | физлицо, hosted-запись | телефонный баланс | скрыта | `/hosted/*` |
+| `conflict` | анкета одобрена, режим Voicyfy не включается | нет, плашка «в поддержку» | скрыта | — |
+
+- **Верифицированный свой аккаунт важнее одобренной анкеты** (решение 04.12.2026): такой клиент остаётся в Voximplant.
+- `/status` для одобренного физлица со своим аккаунтом **сначала** обновляет статус верификации из Voximplant
+  (`_refresh_own_verification_status`), потом пробует `switch_to_hosted_if_approved` — иначе при устаревшем статусе в
+  базе верифицированный ИП / ООО ушёл бы в режим физлица. `/hosted/status` при своём аккаунте перевод не делает.
+- `individual_pending` и `conflict` → `is_connected=false` (свой аккаунт не показывается). Conflict пишется в лог и в бот
+  модерации (`report_conflict`, не чаще раза в 6 ч на пользователя).
+- **Защита на бэкенде** `telephony_path.require(db, user, allowed, action)` → 403 `X-Error-Code: telephony_path_<path>`:
+  `/verification-url`, `/billing-url`, `/phone-regions`, `/available-numbers`, `/buy-number`, `/sip/connect` — только
+  `VOXIMPLANT_PATHS` (заменили `forbid_hosted`); `/setup` — `SETUP_PATHS`; `/hosted/regions|available-numbers|buy`,
+  `/telephony-wallet/topup` — только `individual`.
+- **Фронт** (`telephony.html`): `telPath` из `/status`, все кнопки только по нему (`'unknown'` до загрузки и при ошибке —
+  ни блока ИП, ни кнопок оплаты); `telMode` производный. Карточка ИП прячет подключение при `individual_pending` /
+  `conflict` (`renderCompanyCard`), `telephony-verification.js` рисует плашку conflict. Новая кнопка телефонии смотрит
+  только на `path`.
+- Диагностика (только чтение): `python3 scripts/check_telephony_paths.py [--all] [--vox] [email…]` — conflict с причиной,
+  одобренные со своим верифицированным аккаунтом, устаревший статус (`--vox`), деньги на телефонном балансе не у физлиц.
+- Тест: `python test_telephony_path.py`.

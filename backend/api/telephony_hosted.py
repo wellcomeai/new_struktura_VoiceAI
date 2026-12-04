@@ -56,7 +56,7 @@ from backend.models.user import User
 from backend.models.subscription import PaymentTransaction
 from backend.models.telephony_verification import TelephonyVerification, VerificationStatus
 from backend.models.voximplant_child import VoximplantPhoneNumber, VoximplantChildAccount
-from backend.services import hosted_numbers, telephony_wallet, verification_bot
+from backend.services import hosted_numbers, telephony_path, telephony_wallet, verification_bot
 from backend.services import telephony_verification_service as verification
 from backend.services.hosted_numbers import HostedError
 from backend.services.telephony_verification_service import VerificationError
@@ -234,6 +234,12 @@ def _require_approved(db: Session, user: User) -> None:
                             headers={"X-Error-Code": "not_verified"})
 
 
+def _require_individual(db: Session, user: User, action: str) -> None:
+    """Номера и телефонный баланс Voicyfy — только в режиме физлица (path=individual)."""
+    _require_approved(db, user)
+    telephony_path.require(db, user, (telephony_path.INDIVIDUAL,), action)
+
+
 @router.get("/hosted/status")
 def hosted_status(
     db: Session = Depends(get_db),
@@ -242,8 +248,14 @@ def hosted_status(
     v = verification.get_for_user(db, current_user.id)
     child = hosted_numbers.hosted_account_for(db, current_user.id)
     host = hosted_numbers.get_host_account(db)
-    if not child and v and v.status == VerificationStatus.APPROVED:
-        # Одобрили, когда аккаунт номеров был не готов, — заводим запись сейчас
+    own = None if child else db.query(VoximplantChildAccount).filter(
+        VoximplantChildAccount.user_id == current_user.id,
+        VoximplantChildAccount.is_hosted.is_(False),
+    ).first()
+    if not child and not own and v and v.status == VerificationStatus.APPROVED:
+        # Одобрили, когда аккаунт номеров был не готов, — заводим запись сейчас.
+        # Со своим аккаунтом Voximplant переводит только /status: он сначала
+        # освежает статус верификации, чтобы не забрать верифицированный ИП / ООО.
         try:
             child = hosted_numbers.ensure_hosted_account(db, current_user)
         except HostedError as e:
@@ -279,7 +291,7 @@ async def hosted_regions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _require_approved(db, current_user)
+    _require_individual(db, current_user, "Выбор номера Voicyfy")
     try:
         result = await hosted_numbers.list_regions(db, category)
     except HostedError as e:
@@ -298,7 +310,7 @@ async def hosted_available_numbers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _require_approved(db, current_user)
+    _require_individual(db, current_user, "Выбор номера Voicyfy")
     try:
         result = await hosted_numbers.list_available(db, current_user, region_id, category, count, offset)
     except HostedError as e:
@@ -320,7 +332,7 @@ async def hosted_buy(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _require_approved(db, current_user)
+    _require_individual(db, current_user, "Покупка номера Voicyfy")
     try:
         if body.stock_id:
             phone = await hosted_numbers.take_from_stock(db, current_user, uuid.UUID(body.stock_id))
@@ -396,7 +408,7 @@ def telephony_wallet_topup(
     if body.amount_rub < settings.TELEPHONY_MIN_TOPUP_RUB:
         raise HTTPException(status_code=400,
                             detail=f"Минимальная сумма пополнения — {settings.TELEPHONY_MIN_TOPUP_RUB} ₽")
-    _require_approved(db, current_user)
+    _require_individual(db, current_user, "Пополнение телефонного баланса")
     from backend.api.credits import _build_robokassa_payment
     payment = _build_robokassa_payment(
         user=current_user,

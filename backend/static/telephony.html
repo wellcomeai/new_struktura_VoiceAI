@@ -1755,6 +1755,8 @@
               <li>Пройдите верификацию в Voximplant (загрузите документы)</li>
               <li>Пополните баланс и купите номер</li>
             </ol>
+            <div id="company-path-note" class="hidden" style="padding:.6rem .8rem;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:.875rem;line-height:1.5;"></div>
+            <div id="company-setup-controls">
             <div class="form-group" style="max-width: 280px;">
               <label for="verification-type-setup">Тип</label>
               <select id="verification-type-setup" class="form-control">
@@ -1765,6 +1767,7 @@
             <button class="btn btn-primary" id="setup-telephony-btn">
               <i class="fas fa-plug"></i> Подключить как ИП / ООО
             </button>
+            </div>
           </div>
           <div class="vpath-card">
             <h3><i class="fas fa-user"></i> Физическое лицо</h3>
@@ -2162,7 +2165,13 @@
       let currentOffset = 0;
       let hasMoreNumbers = false;
       let regionsCache = {};
-      // own — свой аккаунт Voximplant; hosted — физлицо на номерах Voicyfy
+      // Путь телефонии из /status (services/telephony_path.py) — единственный признак
+      // для кнопок: none | company_pending | company | individual_pending | individual | conflict.
+      // Кнопки Voximplant (верификация, биллинг) — только company*, телефонный баланс —
+      // только individual. Пока статус не загружен — 'unknown', кнопки ничего не делают.
+      let telPath = 'unknown';
+      const COMPANY_PATHS = ['company_pending', 'company'];
+      // own — свой аккаунт Voximplant; hosted — физлицо на номерах Voicyfy (производное от telPath)
       let telMode = 'own';
       
       // Дефолтные регионы для каждой категории
@@ -2262,15 +2271,37 @@
       }
       
       // Загрузка статуса телефонии
+      // Карточка «ИП или ООО» в блоке подключения: для физлица (анкета на проверке,
+      // одобренное без режима Voicyfy) подключение своего аккаунта закрыто.
+      function renderCompanyCard() {
+        const controls = document.getElementById('company-setup-controls');
+        const note = document.getElementById('company-path-note');
+        if (!controls || !note) return;
+        let text = '';
+        if (telPath === 'individual_pending') {
+          text = 'Ваша анкета физлица на проверке. Подключиться как ИП / ООО можно через ' +
+            '<a href="https://t.me/voicyfy_support" target="_blank">поддержку</a>.';
+        } else if (telPath === 'conflict') {
+          text = 'Вы верифицированы как физлицо — подключение как ИП / ООО недоступно. ' +
+            'Если нужно оформить номера на компанию, напишите в <a href="https://t.me/voicyfy_support" target="_blank">поддержку</a>.';
+        }
+        controls.classList.toggle('hidden', !!text);
+        note.classList.toggle('hidden', !text);
+        note.innerHTML = text;
+      }
+
       async function loadTelephonyStatus() {
         try {
           setLoading(true);
           const status = await api.get('/telephony/status');
+          telPath = status.path || (status.mode === 'hosted' ? 'individual'
+            : (status.is_connected ? (status.is_verified ? 'company' : 'company_pending') : 'none'));
+          renderCompanyCard();
           
           if (status.is_connected) {
             notConnectedSection.classList.add('hidden');
             connectedSection.classList.remove('hidden');
-            telMode = status.mode || 'own';
+            telMode = telPath === 'individual' ? 'hosted' : 'own';
             const hosted = telMode === 'hosted';
             regionsCache = {};
 
@@ -2281,8 +2312,10 @@
             accountIdValue.style.fontFamily = hosted ? 'inherit' : 'monospace';
             document.getElementById('balance-label').textContent = hosted ? 'Телефонный баланс' : 'Баланс';
             document.getElementById('account-id-label').textContent = hosted ? 'Верификация' : 'Account ID';
-            verificationBtn.classList.toggle('hidden', hosted);
-            document.getElementById('verification-info-block').classList.toggle('hidden', hosted);
+            // Верификация в Voximplant — только пока свой аккаунт не верифицирован
+            verificationBtn.classList.toggle('hidden', telPath !== 'company_pending');
+            document.getElementById('verification-info-block').classList.toggle('hidden', telPath !== 'company_pending');
+            billingBtn.classList.toggle('hidden', !(hosted || COMPANY_PATHS.includes(telPath)));
             
             await loadMyNumbers();
           } else {
@@ -2292,9 +2325,15 @@
           }
           if (window.TELV) window.TELV.onStatus(status);
         } catch (error) {
+          // Статус неизвестен — не показываем ни кнопок ИП, ни телефонного баланса:
+          // раньше здесь открывался блок «Подключить как ИП / ООО» и физлицу тоже
           console.error('Ошибка загрузки статуса:', error);
-          notConnectedSection.classList.remove('hidden');
+          telPath = 'unknown';
+          telMode = 'own';
+          notConnectedSection.classList.add('hidden');
           connectedSection.classList.add('hidden');
+          showNotification('Не удалось загрузить статус телефонии: ' + (error.message || 'ошибка сети') +
+            '. Нажмите «Обновить» или перезагрузите страницу.', 'error');
         } finally {
           setLoading(false);
         }
@@ -3000,6 +3039,7 @@
       }
 
       setupTelephonyBtn.addEventListener('click', async () => {
+        if (!['none', 'company_pending', 'company'].includes(telPath)) return;
         const tab = openPendingTab();
         try {
           setLoading(true);
@@ -3030,6 +3070,7 @@
       
       // Кнопка верификации
       verificationBtn.addEventListener('click', () => {
+        if (telPath !== 'company_pending') return;
         selectedVerificationType = 'entrepreneur';
         document.querySelectorAll('.verification-type-card').forEach(card => {
           card.classList.remove('selected');
@@ -3087,7 +3128,9 @@
       
       // Кнопка биллинга
       billingBtn.addEventListener('click', async () => {
-        if (telMode === 'hosted' && window.TELV) { window.TELV.openWallet(); return; }
+        // Физлицо — только телефонный баланс Voicyfy; биллинг Voximplant — только ИП / ООО
+        if (telPath === 'individual') { if (window.TELV) window.TELV.openWallet(); return; }
+        if (!COMPANY_PATHS.includes(telPath)) return;
         try {
           setLoading(true);
           const result = await api.get('/telephony/billing-url?start_page=card');
@@ -4062,6 +4105,7 @@
         loadTelephonyStatus, loadMyNumbers,
         reloadTestNumber: () => loadTestNumberStatus(),
         getMode: () => telMode,
+        getPath: () => telPath,
       };
 
       // Инициализация
@@ -4073,7 +4117,7 @@
       setTimeout(updateSmsBadge, 1500);
     });
   </script>
-  <script src="/static/js/telephony-verification.js?v=6"></script>
+  <script src="/static/js/telephony-verification.js?v=7"></script>
 
 </body>
 </html>

@@ -116,6 +116,7 @@ from backend.websockets.live_client import (
     LIVE_TARIFF_CODE, compose_live_session, flatten_realtime_tools, resolve_live_voice,
 )
 from backend.services import provider_keys  # ✅ v6.0: серверные ключи
+from backend.services import telephony_path  # путь ИП / ООО или физлицо — единственный источник правды
 from backend.services.wallet_service import WalletService, TELEPHONY_START_MINUTES  # ✅ v6.0: кошелёк
 
 logger = get_logger(__name__)
@@ -301,19 +302,6 @@ def normalize_phone_number(phone: str) -> str:
     return ''.join(filter(str.isdigit, phone))
 
 
-def forbid_hosted(child_account, action: str = "Действие") -> None:
-    """
-    Запрет прямых операций с аккаунтом администратора от имени физлица:
-    у hosted-записи ключи аккаунта администратора, поэтому покупка номера,
-    SIP, биллинг Voximplant идут только через /api/telephony/hosted/*.
-    """
-    if child_account is not None and getattr(child_account, "is_hosted", False):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{action} недоступно при верификации как физлицо",
-        )
-
-
 def find_assistant_by_id(db: Session, assistant_id: uuid.UUID) -> tuple[Any, str, uuid.UUID]:
     """
     Найти ассистента по UUID в обеих таблицах.
@@ -421,6 +409,10 @@ class TelephonyStatusResponse(BaseModel):
     # own — свой аккаунт Voximplant; hosted — физлицо на аккаунте администратора
     mode: str = "own"
     telephony_balance: Optional[float] = None
+    # Единственный признак для кнопок страницы — services/telephony_path.py:
+    # none | company_pending | company | individual_pending | individual | conflict
+    path: str = "none"
+    path_reason: Optional[str] = None
 
 
 class PhoneNumberInfo(BaseModel):
@@ -784,6 +776,10 @@ async def setup_telephony(
             detail="Физлица проходят верификацию в Voicyfy: выберите «Физическое лицо» в разделе «Телефония»",
         )
 
+    # Физлицу (анкета на проверке / одобрена) свой аккаунт Voximplant не заводим:
+    # иначе у него появлялись кнопки ИП и биллинг Voximplant
+    telephony_path.require(db, current_user, telephony_path.SETUP_PATHS, "Подключение как ИП / ООО")
+
     try:
         logger.info(f"[TELEPHONY] Setup request from user {current_user.id}")
         
@@ -1029,6 +1025,33 @@ async def setup_telephony(
         )
 
 
+_VOX_STATUS_MAPPING = {
+    "AWAITING_DOCUMENTS_UPLOADING": VoximplantVerificationStatus.awaiting_documents,
+    "AWAITING_AGREEMENT_UPLOADING": VoximplantVerificationStatus.awaiting_agreement,
+    "AWAITING_VERIFICATION": VoximplantVerificationStatus.awaiting_verification,
+    "WAITING_FOR_CONFIRMATION_DOCUMENTS": VoximplantVerificationStatus.awaiting_verification,
+    "VERIFIED": VoximplantVerificationStatus.verified,
+    "REJECTED": VoximplantVerificationStatus.rejected,
+}
+
+
+async def _refresh_own_verification_status(db: Session, child_account, service) -> dict:
+    """Статус верификации своего аккаунта из Voximplant → в БД, если изменился."""
+    status_result = await service.check_verification_status(
+        child_account_id=child_account.vox_account_id,
+        child_api_key=child_account.vox_api_key
+    )
+    if status_result.get("success"):
+        new_status = _VOX_STATUS_MAPPING.get(status_result.get("verification_status", "NOT_STARTED"))
+        if new_status is not None and child_account.verification_status != new_status:
+            child_account.verification_status = new_status
+            if new_status == VoximplantVerificationStatus.verified and not child_account.verified_at:
+                child_account.verified_at = datetime.now(timezone.utc)
+            db.commit()
+            logger.info(f"[TELEPHONY] ✅ Status updated in DB: {new_status}")
+    return status_result
+
+
 @router.get("/status", response_model=TelephonyStatusResponse)
 async def get_telephony_status(
     db: Session = Depends(get_db),
@@ -1054,15 +1077,30 @@ async def get_telephony_status(
             VoximplantChildAccount.user_id == current_user.id
         ).first()
 
-        # Одобренное физлицо без hosted-записи (свой неверифицированный аккаунт
-        # после «Подключить как ИП / ООО» или одобрение до готовности аккаунта
-        # администратора) — переводим в режим физлица сразу, иначе страница
-        # показывала бы его собственный аккаунт без телефонного баланса.
+        service = None
+        status_result = None
         if child_account is None or not child_account.is_hosted:
             from backend.services import hosted_numbers as _hosted
+            from backend.services.telephony_verification_service import is_approved as _is_approved
+            if child_account is not None and _is_approved(db, current_user.id):
+                # Сначала свежий статус своего аккаунта из Voximplant: при устаревшем
+                # статусе в базе верифицированный ИП / ООО ушёл бы в режим физлица.
+                service = get_voximplant_partner_service()
+                status_result = await _refresh_own_verification_status(db, child_account, service)
+            # Одобренное физлицо без hosted-записи (свой неверифицированный аккаунт
+            # после «Подключить как ИП / ООО» или одобрение до готовности аккаунта
+            # администратора) — переводим в режим физлица сразу.
             child_account = _hosted.switch_to_hosted_if_approved(db, current_user, child_account)
-        
-        if not child_account:
+
+        path, path_reason = telephony_path.resolve(db, current_user.id, child_account)
+
+        if path == telephony_path.CONFLICT:
+            telephony_path.report_conflict(current_user, path_reason)
+
+        if not child_account or path in (telephony_path.CONFLICT, telephony_path.INDIVIDUAL_PENDING):
+            # Анкета физлица на проверке или одобренное физлицо, которому не
+            # включился режим Voicyfy: свой аккаунт Voximplant (если он есть) не
+            # показываем — иначе «Пополнить» вёл бы в биллинг Voximplant.
             return TelephonyStatusResponse(
                 is_connected=False,
                 verification_status="not_connected",
@@ -1071,7 +1109,9 @@ async def get_telephony_status(
                 has_scenarios=False,
                 has_outbound_rules=False,
                 can_make_outbound_calls=False,
-                has_service_account=False
+                has_service_account=False,
+                path=path,
+                path_reason=path_reason,
             )
         
         if child_account.is_hosted:
@@ -1090,43 +1130,20 @@ async def get_telephony_status(
                 has_service_account=bool(child_account.vox_service_account_key),
                 mode="hosted",
                 telephony_balance=round(telephony_wallet.balance(db, current_user.id) / 100, 2),
+                path=telephony_path.INDIVIDUAL,
             )
 
-        # Получаем актуальный статус из Voximplant
-        service = get_voximplant_partner_service()
-        
-        status_result = await service.check_verification_status(
-            child_account_id=child_account.vox_account_id,
-            child_api_key=child_account.vox_api_key
-        )
+        # Получаем актуальный статус из Voximplant (если ещё не получили выше)
+        if service is None:
+            service = get_voximplant_partner_service()
+        if status_result is None:
+            status_result = await _refresh_own_verification_status(db, child_account, service)
         
         balance_result = await service.get_account_balance(
             child_account_id=child_account.vox_account_id,
             child_api_key=child_account.vox_api_key,
             service_account_key=child_account.vox_service_account_key
         )
-        
-        # Обновляем статус в БД если изменился
-        if status_result.get("success"):
-            vox_status = status_result.get("verification_status", "NOT_STARTED")
-            
-            status_mapping = {
-                "AWAITING_DOCUMENTS_UPLOADING": VoximplantVerificationStatus.awaiting_documents,
-                "AWAITING_AGREEMENT_UPLOADING": VoximplantVerificationStatus.awaiting_agreement,
-                "AWAITING_VERIFICATION": VoximplantVerificationStatus.awaiting_verification,
-                "WAITING_FOR_CONFIRMATION_DOCUMENTS": VoximplantVerificationStatus.awaiting_verification,
-                "VERIFIED": VoximplantVerificationStatus.verified,
-                "REJECTED": VoximplantVerificationStatus.rejected,
-            }
-            
-            if vox_status in status_mapping:
-                new_status = status_mapping[vox_status]
-                if child_account.verification_status != new_status:
-                    child_account.verification_status = new_status
-                    if new_status == VoximplantVerificationStatus.verified and not child_account.verified_at:
-                        child_account.verified_at = datetime.now(timezone.utc)
-                    db.commit()
-                    logger.info(f"[TELEPHONY] ✅ Status updated in DB: {new_status}")
         
         # Считаем номера
         numbers_count = len(child_account.phone_numbers) if child_account.phone_numbers else 0
@@ -1158,7 +1175,8 @@ async def get_telephony_status(
             has_scenarios=has_scenarios,
             has_outbound_rules=has_outbound_rules,
             can_make_outbound_calls=can_make_outbound_calls,
-            has_service_account=has_service_account  # 🆕 v3.2
+            has_service_account=has_service_account,  # 🆕 v3.2
+            path=telephony_path.COMPANY if child_account.is_verified else telephony_path.COMPANY_PENDING,
         )
         
     except Exception as e:
@@ -1196,7 +1214,7 @@ async def get_verification_url(
                 detail="Телефония не подключена"
             )
         
-        forbid_hosted(child_account, "Верификация в Voximplant")
+        telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Верификация в Voximplant", child_account)
         if verification_type == "individual":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1260,7 +1278,7 @@ async def get_billing_url(
                 detail="Телефония не подключена"
             )
         
-        forbid_hosted(child_account, "Биллинг Voximplant")
+        telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Биллинг Voximplant", child_account)
 
         service = get_voximplant_partner_service()
         
@@ -1697,7 +1715,7 @@ async def get_phone_regions(
                 detail="Телефония не подключена"
             )
         
-        forbid_hosted(child_account, "Покупка номера напрямую")
+        telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Покупка номера напрямую", child_account)
 
         service = get_voximplant_partner_service()
         
@@ -1750,7 +1768,7 @@ async def get_available_numbers(
                 detail="Телефония не подключена"
             )
         
-        forbid_hosted(child_account, "Покупка номера напрямую")
+        telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Покупка номера напрямую", child_account)
 
         if not child_account.is_verified:
             raise HTTPException(
@@ -1823,7 +1841,7 @@ async def buy_phone_number(
         
         # Физлицо: номер покупается на аккаунт администратора и оплачивается
         # с телефонного кошелька — только через /api/telephony/hosted/buy
-        forbid_hosted(child_account, "Покупка номера напрямую")
+        telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Покупка номера напрямую", child_account)
 
         if not child_account.can_buy_numbers:
             raise HTTPException(
@@ -6400,7 +6418,7 @@ async def connect_sip_trunk(
     child_account = db.query(VoximplantChildAccount).filter(
         VoximplantChildAccount.user_id == current_user.id
     ).first()
-    forbid_hosted(child_account, "Подключение SIP")
+    telephony_path.require(db, current_user, telephony_path.VOXIMPLANT_PATHS, "Подключение SIP", child_account)
 
     if not child_account:
         raise HTTPException(status_code=404, detail="Телефония не подключена. Сначала подключите телефонию.")

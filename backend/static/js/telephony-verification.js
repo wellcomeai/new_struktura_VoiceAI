@@ -74,6 +74,7 @@
   // ===========================================================================
   var verificationState = null;
   var ensureTried = false;
+  var lastStatus = null;   // ответ /telephony/status: path, path_reason
 
   async function loadVerification() {
     try {
@@ -90,6 +91,15 @@
     if (!box || !btn) return;
     var v = verificationState && verificationState.verification;
     btn.classList.remove('hidden');
+    // Одобрено, но режим Voicyfy не включается (services/telephony_path.py → conflict):
+    // никаких кнопок оплаты, только поддержка. Администратор уже получил уведомление в бот.
+    if (lastStatus && lastStatus.path === 'conflict') {
+      box.innerHTML = '<div style="padding:.6rem .8rem;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:.875rem;line-height:1.5;">' +
+        '<b>Верификация физлица одобрена, но номера Voicyfy пока не подключены.</b> Мы уже знаем об этом — ' +
+        'напишите в <a href="https://t.me/voicyfy_support" target="_blank">поддержку</a>, поможем быстро.</div>';
+      btn.classList.add('hidden');
+      return;
+    }
     // Новые заявки физлиц временно закрыты (INDIVIDUAL_VERIFICATION_DISABLED на сервере)
     if (!v && verificationState && verificationState.individual_enabled === false) {
       box.innerHTML = '<div style="padding:.6rem .8rem;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:.875rem;line-height:1.5;">' +
@@ -122,12 +132,13 @@
   }
 
   async function onStatus(status) {
+    lastStatus = status || null;
     if (status && status.is_connected) return;
     await loadVerification();
     var v = verificationState && verificationState.verification;
     // Одобрили, а запись телефонии ещё не заведена (аккаунт номеров был не готов) —
     // /hosted/status заводит её, после чего страница переходит в режим физлица
-    if (v && v.status === 'approved' && !ensureTried) {
+    if (v && v.status === 'approved' && !ensureTried && !(status && status.path === 'conflict')) {
       ensureTried = true;
       try {
         var hs = await T().api.get('/telephony/hosted/status');
