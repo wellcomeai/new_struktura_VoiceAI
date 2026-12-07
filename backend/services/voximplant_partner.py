@@ -297,29 +297,46 @@ class VoximplantPartnerService:
         """
         client = await self._get_client()
 
+        async def call(method: str, data: Dict[str, Any]) -> Dict[str, Any]:
+            # Ответ Voximplant пишем в лог как есть: по нему видно, на каком шаге и почему отказ
+            try:
+                response = await client.post(f"{self.MANAGE_API_URL}/{method}", data=data)
+            except Exception as e:
+                logger.error(f"[VOXIMPLANT] {method} network error for account {child_account_id}: {e!r}")
+                return {"error": {"msg": f"{method}: сеть недоступна ({type(e).__name__})"}}
+            try:
+                body = response.json()
+            except Exception:
+                logger.error(
+                    f"[VOXIMPLANT] {method} non-JSON for account {child_account_id}: "
+                    f"HTTP {response.status_code} {response.text[:300]!r}"
+                )
+                return {"error": {"msg": f"{method}: HTTP {response.status_code}, ответ не JSON"}}
+            if not isinstance(body, dict):
+                return {"error": {"msg": f"{method}: неожиданный ответ"}}
+            if "error" in body:
+                logger.error(f"[VOXIMPLANT] {method} failed for account {child_account_id}: {body['error']}")
+            else:
+                logger.info(f"[VOXIMPLANT] {method} ok for account {child_account_id}, keys={sorted(body)}")
+            return body
+
         # Шаг 1: Logon — временная сессия
-        response = await client.post(f"{self.MANAGE_API_URL}/Logon", data={
+        logon_result = await call("Logon", {
             "account_id": child_account_id,
             "subuser_login": subuser_login,
             "subuser_password": subuser_password,
         })
-        logon_result = response.json()
         if "error" in logon_result:
-            msg = logon_result.get("error", {}).get("msg", "Logon failed")
-            logger.error(f"[VOXIMPLANT] Logon failed for account {child_account_id}: {msg}")
-            return {"success": False, "error": msg}
+            return {"success": False, "error": f"Logon: {logon_result['error'].get('msg', 'Logon failed')}"}
 
         # Шаг 2: GetSessionID — сессия для страницы
-        response = await client.post(f"{self.MANAGE_API_URL}/GetSessionID", data={
+        session_result = await call("GetSessionID", {
             "account_id": child_account_id,
             "subuser_login": subuser_login,
             "session_id": logon_result.get("result"),
         })
-        session_result = response.json()
         if "error" in session_result:
-            msg = session_result.get("error", {}).get("msg", "Session failed")
-            logger.error(f"[VOXIMPLANT] GetSessionID failed for account {child_account_id}: {msg}")
-            return {"success": False, "error": msg}
+            return {"success": False, "error": f"GetSessionID: {session_result['error'].get('msg', 'Session failed')}"}
 
         return {"success": True, "session_id": session_result.get("result")}
 
