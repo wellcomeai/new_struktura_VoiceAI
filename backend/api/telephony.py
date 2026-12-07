@@ -1289,13 +1289,7 @@ async def get_billing_url(
             subuser_password=child_account.vox_subuser_password,
             start_page=start_page
         )
-
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Voximplant не выдал сессию для биллинга: {result.get('error')}",
-            )
-
+        
         return {"url": result["url"]}
         
     except HTTPException:

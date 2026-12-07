@@ -82,7 +82,7 @@ class VoximplantPartnerService:
     API_BASE_URL = "https://api.voximplant.com/platform_api"
     MANAGE_API_URL = "https://api-ru-manage.voximplant.com/api"
     VERIFICATION_URL = "https://verify.voximplant.com/verification_ru"
-    BILLING_URL = "https://billing.voximplant.com/login.php"  # как в «Партнерская интеграция РУ»; вход по session_id саб-юзера
+    BILLING_URL = "https://billing.voximplant.com/login.php"
     
     # ✅ v1.6: URL для webhook
     WEBHOOK_URL = "https://voicyfy.ru/api/telephony/webhook/verification-status"
@@ -534,22 +534,17 @@ class VoximplantPartnerService:
         subuser_password: Optional[str] = None,
         start_page: str = "card"
     ) -> Dict[str, Any]:
-        """
-        Получить URL для страницы биллинга.
-
-        По «Партнерская интеграция РУ» доступ к биллингу — как к верификации: сессия саб-юзера
-        (Logon → GetSessionID) и session_id в ссылке. Логина/пароля саб-юзера в списке параметров
-        страницы нет; раньше передавали их, и новый биллинг (02.12.2026) отвечал ошибкой авторизации.
-        """
+        """Получить URL для страницы биллинга."""
         if subuser_login and subuser_password:
-            session = await self.get_subuser_session(child_account_id, subuser_login, subuser_password)
-            if not session["success"]:
-                return session
+            # ✅ v3.3: URL-энкодинг логина и пароля — спецсимволы (#, %, & и т.д.) сломают URL без этого
+            encoded_login = quote(subuser_login, safe='')
+            encoded_password = quote(subuser_password, safe='')
+
             billing_url = (
                 f"{self.BILLING_URL}"
                 f"?account_id={child_account_id}"
-                f"&subuser_login={quote(subuser_login, safe='')}"
-                f"&session_id={quote(str(session['session_id']), safe='')}"
+                f"&subuser_login={encoded_login}"
+                f"&subuser_password={encoded_password}"
                 f"&_start_page={start_page}"
                 f"&_lang=RU"
                 f"&hide_account_name=false"
