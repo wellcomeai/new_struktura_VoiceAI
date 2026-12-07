@@ -82,7 +82,7 @@ class VoximplantPartnerService:
     API_BASE_URL = "https://api.voximplant.com/platform_api"
     MANAGE_API_URL = "https://api-ru-manage.voximplant.com/api"
     VERIFICATION_URL = "https://verify.voximplant.com/verification_ru"
-    BILLING_URL = "https://billing.voximplant.ru/login.php"  # с .com RU-аккаунт уходит на .ru через redirect_token и получает ошибку авторизации (02.12.2026)
+    BILLING_URL = "https://billing.voximplant.com/login.php"  # как в «Партнерская интеграция РУ»; вход по session_id саб-юзера
     
     # ✅ v1.6: URL для webhook
     WEBHOOK_URL = "https://voicyfy.ru/api/telephony/webhook/verification-status"
