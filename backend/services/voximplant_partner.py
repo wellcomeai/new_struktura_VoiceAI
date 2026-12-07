@@ -285,6 +285,44 @@ class VoximplantPartnerService:
     # ВЕРИФИКАЦИЯ
     # =========================================================================
     
+    async def get_subuser_session(
+        self,
+        child_account_id: str,
+        subuser_login: str,
+        subuser_password: str,
+    ) -> Dict[str, Any]:
+        """
+        Сессия саб-юзера для страниц Voximplant (верификация, биллинг):
+        Logon → GetSessionID на api-ru-manage, как в «Партнерская интеграция РУ».
+        """
+        client = await self._get_client()
+
+        # Шаг 1: Logon — временная сессия
+        response = await client.post(f"{self.MANAGE_API_URL}/Logon", data={
+            "account_id": child_account_id,
+            "subuser_login": subuser_login,
+            "subuser_password": subuser_password,
+        })
+        logon_result = response.json()
+        if "error" in logon_result:
+            msg = logon_result.get("error", {}).get("msg", "Logon failed")
+            logger.error(f"[VOXIMPLANT] Logon failed for account {child_account_id}: {msg}")
+            return {"success": False, "error": msg}
+
+        # Шаг 2: GetSessionID — сессия для страницы
+        response = await client.post(f"{self.MANAGE_API_URL}/GetSessionID", data={
+            "account_id": child_account_id,
+            "subuser_login": subuser_login,
+            "session_id": logon_result.get("result"),
+        })
+        session_result = response.json()
+        if "error" in session_result:
+            msg = session_result.get("error", {}).get("msg", "Session failed")
+            logger.error(f"[VOXIMPLANT] GetSessionID failed for account {child_account_id}: {msg}")
+            return {"success": False, "error": msg}
+
+        return {"success": True, "session_id": session_result.get("result")}
+
     async def get_verification_url(
         self,
         child_account_id: str,
@@ -296,39 +334,10 @@ class VoximplantPartnerService:
         """Получить URL для страницы верификации."""
         logger.info(f"[VOXIMPLANT] Getting verification URL for account {child_account_id}")
         
-        client = await self._get_client()
-        
-        # Шаг 1: Logon
-        logon_url = f"{self.MANAGE_API_URL}/Logon"
-        logon_params = {
-            "account_id": child_account_id,
-            "subuser_login": subuser_login,
-            "subuser_password": subuser_password,
-        }
-        
-        response = await client.post(logon_url, data=logon_params)
-        logon_result = response.json()
-        
-        if "error" in logon_result:
-            return {"success": False, "error": logon_result.get("error", {}).get("msg", "Logon failed")}
-        
-        temp_session = logon_result.get("result")
-        
-        # Шаг 2: GetSessionID
-        session_url = f"{self.MANAGE_API_URL}/GetSessionID"
-        session_params = {
-            "account_id": child_account_id,
-            "subuser_login": subuser_login,
-            "session_id": temp_session,
-        }
-        
-        response = await client.post(session_url, data=session_params)
-        session_result = response.json()
-        
-        if "error" in session_result:
-            return {"success": False, "error": session_result.get("error", {}).get("msg", "Session failed")}
-        
-        session_id = session_result.get("result")
+        session = await self.get_subuser_session(child_account_id, subuser_login, subuser_password)
+        if not session["success"]:
+            return session
+        session_id = session["session_id"]
         
         # Шаг 3: Формируем URL
         # ✅ v3.3: URL-энкодинг логина и session_id на случай спецсимволов
@@ -508,17 +517,22 @@ class VoximplantPartnerService:
         subuser_password: Optional[str] = None,
         start_page: str = "card"
     ) -> Dict[str, Any]:
-        """Получить URL для страницы биллинга."""
-        if subuser_login and subuser_password:
-            # ✅ v3.3: URL-энкодинг логина и пароля — спецсимволы (#, %, & и т.д.) сломают URL без этого
-            encoded_login = quote(subuser_login, safe='')
-            encoded_password = quote(subuser_password, safe='')
+        """
+        Получить URL для страницы биллинга.
 
+        По «Партнерская интеграция РУ» доступ к биллингу — как к верификации: сессия саб-юзера
+        (Logon → GetSessionID) и session_id в ссылке. Логина/пароля саб-юзера в списке параметров
+        страницы нет; раньше передавали их, и новый биллинг (02.12.2026) отвечал ошибкой авторизации.
+        """
+        if subuser_login and subuser_password:
+            session = await self.get_subuser_session(child_account_id, subuser_login, subuser_password)
+            if not session["success"]:
+                return session
             billing_url = (
                 f"{self.BILLING_URL}"
                 f"?account_id={child_account_id}"
-                f"&subuser_login={encoded_login}"
-                f"&subuser_password={encoded_password}"
+                f"&subuser_login={quote(subuser_login, safe='')}"
+                f"&session_id={quote(str(session['session_id']), safe='')}"
                 f"&_start_page={start_page}"
                 f"&_lang=RU"
                 f"&hide_account_name=false"
