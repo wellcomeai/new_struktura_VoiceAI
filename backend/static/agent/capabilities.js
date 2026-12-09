@@ -76,6 +76,7 @@ const AGENT_CAPS = {
         { id: 'search_knowledge_base', icon: 'fa-book', name: 'База знаний', desc: 'Ответы по вашим документам: цены, условия, регламенты.', need: 'база знаний' },
         { id: 'update_agent_memory', icon: 'fa-bookmark', name: 'Память агента', desc: 'Запоминает ваши правила и свои наблюдения надолго.' },
         { id: 'send_webhook', icon: 'fa-link', name: 'Вебхук в CRM', desc: 'Передать данные в вашу CRM или сервис.' },
+        { id: 'api_request', icon: 'fa-link', name: 'Внешний API', desc: 'Запросы к вашей CRM / сервису: получить данные или создать запись, в том числе после звонка.', need: 'API URL в инструкциях' },
         { id: 'google_calendar', icon: 'fa-calendar-check', name: 'Google Календарь', desc: 'Создать встречу или найти свободное время.', need: 'Google Календарь' },
         { id: 'gmail', icon: 'fa-envelope', name: 'Gmail', desc: 'Отправить письмо или прочитать почту.', need: 'Gmail' },
       ]},
