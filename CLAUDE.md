@@ -1240,3 +1240,15 @@ rollback (объекты сессии сбрасываются, агент пе�
 таймаут до 30 с. Блок «ВНЕШНИЙ API ВЛАДЕЛЬЦА» в промпте (`build_api_block` в `agent_prompts.py`) появляется, если
 в инструкциях есть `API URL:` (ключи туда не выводятся). Ограничения домена и защиты от запросов во внутреннюю
 сеть нет — как у голосового `api_request`.
+
+## Gemini 4 Live в звонках (ветка 07-12-2026)
+
+Новые сценарии `voximplant_scenarios/inbound_gemini_4.js` (v9.0) и `outbound_gemini_4.js` (v6.0) — копии
+`inbound_gemini` v8.0 / `outbound_gemini` v5.4 (старые файлы оставлены для отката), отличие одно: модель —
+константа `GEMINI_LIVE_MODEL = "gemini-4-live"` (`FORCE_LIVE_MODEL = true`), `CONFIG.model` бэкенда (`gemini-3.8-live`,
+`DEFAULT_GEMINI_MODEL`) сценарий заменяет и пишет это в лог. Версия `"4"` идёт веткой 3.8: без `thinkingConfig`
+(быстрый режим MINIMAL, `thinkingBudget` 4 Live не принимает), `sendClientContent`, дуплекс сразу. `proactiveAudio`
+у 4 Live всегда включён, `false` даёт ошибку — поле не шлём. Бэкенд, тарифы и виджет не менялись. На Voximplant
+код кладётся на родительский аккаунт под прежними именами `inbound_gemini` / `outbound_gemini`, затем
+`POST /api/telephony/admin/setup-gemini-scenarios-stream`. Откат — вставить на родителя код старых файлов и раскатать
+тем же эндпоинтом. Автономный тест модели — `voximplant_scenarios/gemini_test_live_4.js`.
