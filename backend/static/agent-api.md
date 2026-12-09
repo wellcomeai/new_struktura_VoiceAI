@@ -310,6 +310,7 @@ PostCall и чата — агент «помнит» клиента между �
 | `send_sms` | SMS клиенту с номера агента (до 500 символов) | |
 | `send_telegram_notification` | Уведомление ВЛАДЕЛЬЦУ в Telegram-бот агента, можно с файлом (`file_id`) | подключён бот |
 | `send_webhook` | Событие (event + payload) на вебхук владельца; URL подставляется сервером | задан `webhook_url` |
+| `api_request` | HTTP-запрос (GET/POST/PUT/DELETE/PATCH) к внешнему API владельца, ответ (до 12 000 символов) возвращается модели; ключи сервер берёт из строк `API URL:` / `API Key:` / `API Header: Имя: значение` в инструкциях оркестратора или голосового агента | описан API в инструкциях |
 | `search_knowledge_base` | Поиск по базе знаний агента | создана база знаний |
 | `telegram_send_message` | Сообщение КЛИЕНТУ с личного Telegram-аккаунта владельца, можно с файлом | подключён личный Telegram |
 | `telegram_get_thread` | Прочитать переписку с клиентом в личном Telegram | подключён личный Telegram |
@@ -326,7 +327,7 @@ PostCall и чата — агент «помнит» клиента между �
 проверок ответа) оркестратору доступен сокращённый набор:
 `update_contact_memory` (вызывается всегда), `create_agent_task`,
 `move_contact_stage`, `update_contact_info`, `send_telegram_notification`,
-`search_knowledge_base`, `send_sms`, `send_webhook`, `update_agent_memory`,
+`search_knowledge_base`, `send_sms`, `send_webhook`, `api_request`, `update_agent_memory`,
 `schedule_reply_check`, `create_pdf_document`, `create_spreadsheet`,
 `read_google_sheet`, плюс
 условные инструменты личного Telegram / MAX и коннекторов. Массовых действий,

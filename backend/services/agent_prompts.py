@@ -366,6 +366,35 @@ def build_webhook_block(agent_config) -> str:
 и не дублируй одно и то же событие."""
 
 
+def build_api_block(agent_config) -> str:
+    """
+    Блок про внешний API. Добавляется, если в инструкциях владельца (оркестратора
+    или голоса) есть строка «API URL:». Ключи в промпт не выводятся.
+    """
+    import re
+    text = "\n".join(
+        t for t in (
+            getattr(agent_config, "additional_instructions", None) or "",
+            getattr(agent_config, "voice_additional_instructions", None) or "",
+        ) if t
+    )
+    urls = re.findall(r'API\s+URL:\s*(https?://[^\s"\'<>]+)', text, re.IGNORECASE)
+    if not urls:
+        return ""
+    url_lines = "\n".join(f"- {u}" for u in dict.fromkeys(urls))
+    return f"""
+
+# ВНЕШНИЙ API ВЛАДЕЛЬЦА
+Владелец подключил внешний API:
+{url_lines}
+Когда нужно получить данные из внешней системы (статус заказа, наличие, свободное
+время, карточка клиента) или создать/обновить в ней запись — в том числе по итогам
+звонка — вызывай инструмент api_request. Ключи доступа и заголовки из инструкций
+сервер подставит сам: не передавай их в headers и никогда не показывай клиенту.
+Используй только адреса и методы, описанные владельцем; не выдумывай эндпоинты.
+Если запрос вернул ошибку — не сообщай клиенту выдуманный результат."""
+
+
 def build_orchestrator_prompt(agent_config, include_time_block: bool = True) -> str:
     """
     Собирает финальный промпт оркестратора из шаблона + данных агента.
@@ -390,6 +419,7 @@ def build_orchestrator_prompt(agent_config, include_time_block: bool = True) -> 
         base
         + build_knowledge_base_block(agent_config)
         + build_webhook_block(agent_config)
+        + build_api_block(agent_config)
     )
     if include_time_block:
         prompt += build_time_block()

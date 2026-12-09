@@ -289,6 +289,7 @@
               <tr><td><span class="param-name">send_sms</span></td><td>SMS клиенту с номера агента (до 500 символов)</td><td></td></tr>
               <tr><td><span class="param-name">send_telegram_notification</span></td><td>Уведомление ВЛАДЕЛЬЦУ в Telegram-бот агента</td><td>подключён бот</td></tr>
               <tr><td><span class="param-name">send_webhook</span></td><td>Событие (event + payload) на вебхук владельца</td><td>задан webhook_url</td></tr>
+              <tr><td><span class="param-name">api_request</span></td><td>HTTP-запрос к внешнему API владельца, ответ возвращается модели</td><td>API URL / API Key в инструкциях</td></tr>
               <tr><td><span class="param-name">search_knowledge_base</span></td><td>Векторный поиск по базе знаний компании</td><td>создана база</td></tr>
               <tr><td><span class="param-name">telegram_send_message</span></td><td>Сообщение КЛИЕНТУ с личного Telegram владельца</td><td>личный аккаунт</td></tr>
               <tr><td><span class="param-name">telegram_get_thread</span></td><td>Прочитать переписку с клиентом в Telegram</td><td>личный аккаунт</td></tr>
@@ -302,7 +303,7 @@
           <i class="fas fa-info-circle"></i>
           <div>
             <div class="title">Инструменты PostCall-анализа</div>
-            <div class="desc">После звонка оркестратору доступен сокращённый набор: <code>update_contact_memory</code> (всегда вызывается), <code>create_agent_task</code>, <code>move_contact_stage</code>, <code>update_contact_info</code>, <code>send_telegram_notification</code>, <code>search_knowledge_base</code>, <code>send_sms</code>, <code>send_webhook</code> + условные инструменты Telegram и коннекторов.</div>
+            <div class="desc">После звонка оркестратору доступен сокращённый набор: <code>update_contact_memory</code> (всегда вызывается), <code>create_agent_task</code>, <code>move_contact_stage</code>, <code>update_contact_info</code>, <code>send_telegram_notification</code>, <code>search_knowledge_base</code>, <code>send_sms</code>, <code>send_webhook</code>, <code>api_request</code> + условные инструменты Telegram и коннекторов.</div>
           </div>
         </div>
       </div>

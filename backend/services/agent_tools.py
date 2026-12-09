@@ -172,6 +172,39 @@ SEND_WEBHOOK_TOOL = {
 }
 
 
+# Запрос к внешнему API (GET/POST/PUT/DELETE/PATCH) — как api_request у голоса.
+# Адрес/ключи владелец пишет в «Инструкциях для оркестратора» (или для голосового
+# агента) строками «API URL: …», «API Key: …», «API Header: Имя: значение»;
+# ключ и заголовки подставляет сервер, модель их не передаёт и не видит в ответе.
+API_REQUEST_TOOL = {
+    "type": "function",
+    "name": "api_request",
+    "description": (
+        "HTTP-запрос к внешнему API владельца (CRM, ERP, учётная система, сервис "
+        "записи и т.п.): получить данные (статус заказа, наличие, свободное время, "
+        "карточку клиента) или создать/обновить запись. Адрес и ключи описаны в "
+        "инструкциях владельца строками «API URL:», «API Key:», «API Header:» — "
+        "ключ и заголовки сервер подставит сам, в headers их не передавай. Не "
+        "придумывай адреса, которых нет в инструкциях. Ответ API возвращается в data."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "Полный URL запроса (https://…)"},
+            "method": {
+                "type": "string",
+                "enum": ["GET", "POST", "PUT", "DELETE", "PATCH"],
+                "description": "HTTP-метод (по умолчанию GET)",
+            },
+            "query_params": {"type": "object", "description": "Параметры URL (?key=value)"},
+            "body": {"type": "object", "description": "JSON-тело для POST/PUT/PATCH"},
+            "headers": {"type": "object", "description": "Доп. заголовки (не ключи доступа)"},
+        },
+        "required": ["url"],
+    },
+}
+
+
 # Уведомление владельцу в Telegram-бота агента. Доступно и в чате/входящих
 # сообщениях, и в post-call — чтобы оркестратор мог сигналить о важных событиях
 # (горячий лид, жалоба, вопрос без ответа) сразу, а не только после звонка.
@@ -2549,6 +2582,7 @@ AGENT_CHAT_TOOLS = [
     SEARCH_KNOWLEDGE_BASE_TOOL,
     SEND_SMS_TOOL,
     SEND_WEBHOOK_TOOL,
+    API_REQUEST_TOOL,
     SEND_TELEGRAM_NOTIFICATION_TOOL,
     UPDATE_AGENT_MEMORY_TOOL,
 ]
@@ -2617,6 +2651,7 @@ AGENT_POSTCALL_TOOLS = [
     SEARCH_KNOWLEDGE_BASE_TOOL,
     SEND_SMS_TOOL,
     SEND_WEBHOOK_TOOL,
+    API_REQUEST_TOOL,
     UPDATE_AGENT_MEMORY_TOOL,
 ]
 
@@ -4275,6 +4310,66 @@ async def fn_send_webhook(args: dict, agent_config, db: Session) -> dict:
         logger.error(f"[AGENT-TOOLS] send_webhook error: {e}", exc_info=True)
         return {"ok": False, "error": str(e)}
 
+API_REQUEST_MAX_CHARS = 12000
+
+
+def agent_api_config_text(agent_config) -> str:
+    """Текст, из которого берутся «API URL/Key/Header»: инструкции оркестратора + голоса."""
+    if agent_config is None:
+        return ""
+    parts = [
+        getattr(agent_config, "additional_instructions", None) or "",
+        getattr(agent_config, "voice_additional_instructions", None) or "",
+    ]
+    return "\n".join(p for p in parts if p.strip())
+
+
+async def fn_api_request(args: dict, agent_config) -> dict:
+    """
+    Запрос к внешнему API. Исполнение — общий ApiRequestFunction (тот же код, что у
+    голоса): ключи/заголовки из инструкций владельца подставляются сервером.
+    Модели отдаём статус и тело ответа (до API_REQUEST_MAX_CHARS), без заголовков.
+    """
+    import json as _json
+    from types import SimpleNamespace
+    from backend.functions.api_request import ApiRequestFunction
+
+    args = dict(args or {})
+    try:
+        timeout = int(args.get("timeout") or 30)
+    except (TypeError, ValueError):
+        timeout = 30
+    args["timeout"] = max(1, min(timeout, 30))
+    if not isinstance(args.get("headers"), dict):
+        args["headers"] = {}
+    if not isinstance(args.get("query_params"), dict):
+        args["query_params"] = {}
+
+    context = {"assistant_config": SimpleNamespace(system_prompt=agent_api_config_text(agent_config))}
+    try:
+        res = await ApiRequestFunction.execute(args, context)
+    except Exception as e:
+        logger.error(f"[AGENT-TOOLS] api_request error: {e}", exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+    res = dict(res or {})
+    res.pop("headers", None)
+    for key in ("data", "details"):
+        val = res.get(key)
+        if val is None:
+            continue
+        text = val if isinstance(val, str) else _json.dumps(val, ensure_ascii=False, default=str)
+        if len(text) > API_REQUEST_MAX_CHARS:
+            res[key] = text[:API_REQUEST_MAX_CHARS]
+            res["truncated"] = True
+    res["ok"] = bool(res.get("success"))
+    logger.info(
+        f"[AGENT-TOOLS] api_request {args.get('method', 'GET')} {str(args.get('url'))[:100]} "
+        f"→ status={res.get('status_code')} ok={res['ok']} (agent {getattr(agent_config, 'id', None)})"
+    )
+    return res
+
+
 
 # ============================================================================
 # DISPATCHER
@@ -4321,6 +4416,7 @@ _TOOL_MAP = {
     "send_telegram_notification": "fn_send_telegram_notification",
     "send_sms": "fn_send_sms",
     "send_webhook": "fn_send_webhook",
+    "api_request": "fn_api_request",
     "find_contact": "fn_find_contact",
     "search_contacts": "fn_search_contacts",
     "get_contact_details": "fn_get_contact_details",
@@ -4620,6 +4716,11 @@ async def _dispatch_tool(tool_name: str, tool_args: dict, context: dict, db: Ses
             if agent_config is None and agent_config_id:
                 agent_config = db.query(AgentConfig).filter(AgentConfig.id == agent_config_id).first()
             result = await fn_send_webhook(tool_args, agent_config, db)
+        elif tool_name == "api_request":
+            agent_config = context.get("agent_config")
+            if agent_config is None and agent_config_id:
+                agent_config = db.query(AgentConfig).filter(AgentConfig.id == agent_config_id).first()
+            result = await fn_api_request(tool_args, agent_config)
         elif tool_name == "telegram_send_message":
             agent_config = context.get("agent_config")
             if agent_config is None and agent_config_id:
