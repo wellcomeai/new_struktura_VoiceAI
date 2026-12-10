@@ -12,9 +12,10 @@ let agentsMax = 3;
 async function initAgents(){
   try{
     const r = await apiFetch(API + '/list');
-    if(!r || r.status!==200){ showWizard(); return; }
+    if(!r?.ok) throw new Error(`Agent list request failed (${r?.status ?? 'no response'})`);
     const data = await r.json();
-    agentsList = data.agents || [];
+    if(!Array.isArray(data?.agents)) throw new Error('Invalid agent list response');
+    agentsList = data.agents;
     agentsMax = data.max_agents || 3;
     agentsCanCreateMore = !!data.can_create_more;
     if(agentsList.length === 0){ renderAgentSwitcher(); showWizard(); return; }
@@ -23,7 +24,16 @@ async function initAgents(){
     localStorage.setItem('agent_current_id', currentAgentId);
     renderAgentSwitcher();
     await loadCurrentAgent();
-  }catch(e){ showWizard(); }
+  }catch(error){ showAgentLoadError(error); }
+}
+
+function showAgentLoadError(error){
+  console.error('Agent page failed to load', error);
+  const screen = document.getElementById('loading-screen');
+  screen.querySelector('.vf-wave').hidden = true;
+  document.getElementById('agent-loading-message').hidden = true;
+  document.getElementById('agent-load-error').hidden = false;
+  screen.classList.remove('hidden');
 }
 
 const AGENT_TYPE_NAMES = { gemini:'Gemini', openai:'OpenAI', cartesia:'Cartesia', yandex:'Yandex', cascade:'Cascade', fish:'Fish' };
@@ -93,15 +103,15 @@ function toggleAgentDropdown(){
 
 
 async function loadCurrentAgent(){
-  const r = await apiFetch(API + '/');   // withAgentId подставит agent_id
-  if(r && r.status===200){
+  try{
+    const r = await apiFetch(API + '/');   // withAgentId подставит agent_id
+    if(!r?.ok) throw new Error(`Agent request failed (${r?.status ?? 'no response'})`);
     agentData = await r.json();
     // Каждый вход / перезагрузка страницы = новый диалог: чистим серверную
     // историю чата, чтобы агент не получал прошлый контекст (последние 20 сообщений).
     apiFetch(API + '/chat/clear', { method:'POST' }).catch(()=>{});
     showDashboard();
-  }
-  else { showWizard(); }
+  }catch(error){ showAgentLoadError(error); }
 }
 
 async function selectAgent(id){

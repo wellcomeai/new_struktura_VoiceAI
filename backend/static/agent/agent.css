@@ -805,6 +805,9 @@ input[type=range] { accent-color: var(--vf-accent); }
 /* ---------- Загрузка ---------- */
 #loading-screen { position: fixed; inset: 0; background: var(--vf-bg); z-index: 300; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; }
 #loading-screen.hidden { display: none; }
+#loading-screen [hidden] { display: none; }
+#agent-load-error { text-align: center; }
+#agent-load-error button { margin-top: 12px; }
 #loading-screen .brand { font-family: var(--vf-font-display); font-weight: 800; font-size: 20px; letter-spacing: -.03em; display: flex; align-items: center; gap: 10px; }
 #loading-screen p { font-size: 12.5px; color: var(--vf-text-4); }
 .vf-wave { display: flex; align-items: center; gap: 4px; height: 28px; }

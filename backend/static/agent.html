@@ -20,7 +20,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <link rel="stylesheet" href="/static/css/voicyfy.css">
-<link rel="stylesheet" href="/static/agent/agent.css">
+<link rel="stylesheet" href="/static/agent/agent.css?v=20261210.2">
 <script src="/static/js/ui.js"></script>
 </head>
 <body>
@@ -28,7 +28,11 @@
 <div id="loading-screen">
   <div class="brand"><img class="nav-logo-img" src="/static/images/IMG_2820.PNG" alt="" onerror="this.style.display='none'"><span class="nav-logo-text">Voicyfy</span></div>
   <div class="vf-wave"><i></i><i></i><i></i><i></i><i></i></div>
-  <p>Загрузка агента…</p>
+  <p id="agent-loading-message">Загрузка агента…</p>
+  <div id="agent-load-error" role="alert" hidden>
+    <p>Не удалось загрузить агентов.</p>
+    <button class="btn btn-secondary" type="button" onclick="window.location.reload()">Повторить</button>
+  </div>
 </div>
 
 <!-- ONBOARDING (обязательная карусель-обучение перед мастером, 6 слайдов) -->
@@ -932,34 +936,34 @@
      общее глобальное состояние и функции. Порядок: core → фичи → init.
      Документация связок: /static/agent/CLAUDE.md -->
 <script src="/static/js/sidebar.js"></script><!-- общий выход (data-logout); сайдбара на странице нет -->
-<script src="/static/agent/core.js"></script>
-<script src="/static/agent/credits.js"></script>
-<script src="/static/agent/agent-switcher.js"></script>
-<script src="/static/agent/dashboard.js"></script>
-<script src="/static/agent/tasks-calendar.js"></script>
-<script src="/static/agent/overdue-tasks.js"></script>
-<script src="/static/agent/chat.js"></script>
-<script src="/static/agent/capabilities.js"></script>
+<script src="/static/agent/core.js?v=20261210.2"></script>
+<script src="/static/agent/credits.js?v=20261210.2"></script>
+<script src="/static/agent/agent-switcher.js?v=20261210.2"></script>
+<script src="/static/agent/dashboard.js?v=20261210.2"></script>
+<script src="/static/agent/tasks-calendar.js?v=20261210.2"></script>
+<script src="/static/agent/overdue-tasks.js?v=20261210.2"></script>
+<script src="/static/agent/chat.js?v=20261210.2"></script>
+<script src="/static/agent/capabilities.js?v=20261210.2"></script>
 <script src="/static/js/voice-samples.js"></script>
-<script src="/static/agent/instructions-voice.js"></script>
-<script src="/static/agent/telegram.js"></script>
-<script src="/static/agent/telegram-account.js"></script>
-<script src="/static/agent/max-account.js"></script>
-<script src="/static/agent/contacts.js"></script>
-<script src="/static/agent/calls.js"></script>
-<script src="/static/agent/communication-feed.js"></script>
-<script src="/static/agent/import.js"></script>
-<script src="/static/agent/pipeline.js"></script>
-<script src="/static/agent/knowledge-base.js"></script>
-<script src="/static/agent/memory.js"></script>
-<script src="/static/agent/connectors.js"></script>
-<script src="/static/agent/onboarding.js"></script>
-<script src="/static/agent/wizard.js"></script>
-<script src="/static/agent/presence.js"></script>
-<script src="/static/agent/motion.js"></script>
-<script src="/static/agent/panels.js"></script>
-<script src="/static/agent/settings-layout.js"></script>
-<script src="/static/agent/skills.js"></script>
-<script src="/static/agent/init.js"></script>
+<script src="/static/agent/instructions-voice.js?v=20261210.2"></script>
+<script src="/static/agent/telegram.js?v=20261210.2"></script>
+<script src="/static/agent/telegram-account.js?v=20261210.2"></script>
+<script src="/static/agent/max-account.js?v=20261210.2"></script>
+<script src="/static/agent/contacts.js?v=20261210.2"></script>
+<script src="/static/agent/calls.js?v=20261210.2"></script>
+<script src="/static/agent/communication-feed.js?v=20261210.2"></script>
+<script src="/static/agent/import.js?v=20261210.2"></script>
+<script src="/static/agent/pipeline.js?v=20261210.2"></script>
+<script src="/static/agent/knowledge-base.js?v=20261210.2"></script>
+<script src="/static/agent/memory.js?v=20261210.2"></script>
+<script src="/static/agent/connectors.js?v=20261210.2"></script>
+<script src="/static/agent/onboarding.js?v=20261210.2"></script>
+<script src="/static/agent/wizard.js?v=20261210.2"></script>
+<script src="/static/agent/presence.js?v=20261210.2"></script>
+<script src="/static/agent/motion.js?v=20261210.2"></script>
+<script src="/static/agent/panels.js?v=20261210.2"></script>
+<script src="/static/agent/settings-layout.js?v=20261210.2"></script>
+<script src="/static/agent/skills.js?v=20261210.2"></script>
+<script src="/static/agent/init.js?v=20261210.2"></script>
 </body>
 </html>
