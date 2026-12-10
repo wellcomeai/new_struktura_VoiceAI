@@ -47,7 +47,7 @@ function _rippleTarget(key){
   switch(key){
     case 'calls':    return document.getElementById('stat-calls')?.closest('.stat-card');
     case 'contacts': return document.getElementById('stat-contacts')?.closest('.stat-card');
-    case 'recent':   return document.getElementById('recent-calls')?.closest('.card');
+    case 'recent':   return document.getElementById('agent-feed');
     case 'tasks':    return document.getElementById('tasks-list')?.closest('.card');
     case 'telegram': return document.getElementById('telegram-status-block')?.closest('.card');
   }

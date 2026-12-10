@@ -149,7 +149,7 @@ async function sendMessage(){
         const d = await r.json();
         const el = ((Date.now()-t0)/1000).toFixed(1);
         addAgentBubble(d.reply, d.debug_log||[], el);
-        loadStats(); loadRecentCalls(); loadTasks();
+        loadStats(); refreshAgentFeedAfterChat(); loadTasks();
       } else {
         const err = await r?.json().catch(()=>({}));
         addBubble(errText(err.detail),'assistant');
@@ -202,7 +202,7 @@ async function sendMessage(){
       // Поток оборвался без события done — fallback, чтобы не виснуть.
       await fallbackToPlainChat(stream.wrap);
     } else {
-      loadStats(); loadRecentCalls(); loadTasks();
+      loadStats(); refreshAgentFeedAfterChat(); loadTasks();
     }
   }catch(e){
     if(st.raf) cancelAnimationFrame(st.raf);

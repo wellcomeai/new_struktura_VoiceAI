@@ -1,43 +1,11 @@
 /* ============================================================================
- * agent/calls.js — История звонков (модалка) и карточка звонка → /api/agent/calls
+ * agent/calls.js — Детали событий в ленте общения и карточке контакта.
  * Часть страницы /static/agent.html (Voicyfy Agent).
  * Классический скрипт (НЕ ES-модуль): функции и состояние — глобальные,
  * доступны между всеми файлами agent/*.js и из inline-onclick в разметке.
  * Подключается из agent.html. Документация: backend/static/agent/CLAUDE.md
  * ========================================================================== */
 
-// ── CALLS MODAL ──
-async function openCallsModal(){
-  document.getElementById('calls-modal-overlay').classList.remove('hidden');
-  const tb = document.querySelector('#calls-modal-overlay .modal-body');
-  tb.innerHTML = '<div style="text-align:center;padding:24px"><div class="spinner" style="margin:0 auto"></div></div>';
-  try{
-    const r = await apiFetch(API + '/calls?limit=50&offset=0');
-    if(!r || r.status !== 200){ tb.innerHTML='<div class="empty">Ошибка</div>'; return; }
-    const data = await r.json();
-    if(!data.calls || !data.calls.length){
-      tb.innerHTML = '<div class="empty">Звонков пока не было</div>';
-      return;
-    }
-    tb.innerHTML = data.calls.map((c, i) => `
-      <div style="margin-bottom:14px">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-          <div class="avatar">${esc((c.contact_name||'?').trim().charAt(0).toUpperCase())}</div>
-          <div style="flex:1">
-            <div style="font-weight:600;font-size:13.5px">${esc(c.contact_name || '—')}</div>
-            <div style="font-size:11.5px;color:var(--hint)">${esc(c.contact_phone || '')}</div>
-          </div>
-        </div>
-        ${renderCallExpanded(c, 'mc-' + i)}
-      </div>
-    `).join('');
-  }catch(e){
-    tb.innerHTML = '<div class="empty">Ошибка сети</div>';
-  }
-}
-function closeCallsModal(){ document.getElementById('calls-modal-overlay').classList.add('hidden'); }
-
-// ── UNIVERSAL CALL CARD (used in calls history + contact details) ──
 const POSTCALL_TOOL_LABELS = {
   update_contact_memory: { label: 'Обновил память о контакте', icon: 'fa-brain', color: '#7C3AED' },
   create_agent_task: { label: 'Запланировал перезвон', icon: 'fa-calendar-plus', color: '#2563EB' },
@@ -59,7 +27,7 @@ const POSTCALL_TOOL_LABELS = {
   get_agent_files: { label: 'Посмотрел свои файлы', icon: 'fa-folder-open', color: '#6366F1' },
 };
 
-function renderCallExpanded(call, uid){
+function renderCallExpanded(call, uid, {detailsOnly = false} = {}){
   const isSms = call.channel === 'sms';
   const isTg = call.channel === 'telegram';
   const isMax = call.channel === 'max';
@@ -194,6 +162,8 @@ function renderCallExpanded(call, uid){
         <i class="fas fa-download"></i> Скачать запись
       </a>
     </div>` : '';
+
+  if(detailsOnly) return recordBlock + details || '<div class="empty">Подробности события недоступны</div>';
 
   return `
     <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px">

@@ -75,11 +75,24 @@ function readWorkingHours(){
 // ── TOGGLE ──
 async function toggleActive(e){
   const want = e.target.checked;
+  const agentId = currentAgentId;
+  e.target.disabled = true;
   try{
     const r = await apiFetch(API + '/', { method:'PUT', body:JSON.stringify({ is_active:want }) });
-    if(r && r.status===200){ agentData = await r.json(); renderAgentHeader(); showToast(want?'Агент активирован':'Агент остановлен','success'); }
+    if(agentId !== currentAgentId) return;
+    if(r && r.status===200){
+      const updatedAgent = await r.json();
+      if(agentId !== currentAgentId) return;
+      agentData = updatedAgent;
+      renderAgentHeader();
+      showToast(want?'Агент активирован':'Агент остановлен','success');
+      loadTasks();
+      loadOverdueTaskCount(want);
+    }
     else { e.target.checked=!want; showToast('Не удалось изменить статус','error'); }
-  }catch(err){ e.target.checked=!want; showToast('Ошибка сети','error'); }
+  }catch(err){
+    if(agentId === currentAgentId){ e.target.checked=!want; showToast('Ошибка сети','error'); }
+  } finally { e.target.disabled = false; }
 }
 
 

@@ -21,6 +21,7 @@ class AgentConfig(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name = Column(String(255), default="Мой агент", nullable=False)
     is_active = Column(Boolean, default=False, nullable=False)
+    tasks_activated_at = Column(DateTime(timezone=True), nullable=True)
 
     # ── Тип голосового ассистента — выбирается при создании, можно менять ──
     assistant_type = Column(String(20), nullable=True)  # gemini | openai | cartesia | yandex | cascade | fish

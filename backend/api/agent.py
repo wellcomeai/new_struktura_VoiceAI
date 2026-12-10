@@ -8,7 +8,7 @@ import json
 import uuid
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List
+from typing import Optional, List, Literal
 
 from fastapi import (
     APIRouter, Depends, HTTPException, Query, status,
@@ -17,9 +17,9 @@ from fastapi import (
 from starlette.requests import ClientDisconnect
 from fastapi.responses import Response, StreamingResponse, RedirectResponse, HTMLResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, load_only
 from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy import func, or_, false
+from sqlalchemy import func, or_, false, tuple_
 
 from backend.core.logging import get_logger
 from backend.db.session import get_db, SessionLocal, release_db_connection
@@ -42,6 +42,7 @@ from backend.models.fish_assistant import (
 )
 from backend.models.voximplant_child import VoximplantChildAccount
 from backend.models.task import Task, TaskStatus
+from backend.services.agent_task_review import task_agent_id
 from backend.models.contact import Contact
 from backend.models.agent_contact import AgentContact
 from backend.models.agent_call import AgentCall
@@ -304,6 +305,13 @@ class AgentTaskCreateRequest(BaseModel):
     """Ручное создание задачи для существующего контакта."""
     title: str = Field(..., min_length=1, max_length=255)
     scheduled_time: str = Field(..., description="Время звонка (ISO-8601, UTC)")
+
+
+class AgentTaskReviewRequest(BaseModel):
+    task_ids: List[uuid.UUID] = Field(..., min_length=1, max_length=1000)
+    action: Literal["run", "reschedule", "cancel"]
+    interval_minutes: Optional[int] = Field(None, strict=True, ge=1, le=1440)
+    scheduled_time: Optional[str] = None
 
 
 class ImportExecuteRequest(BaseModel):
@@ -787,7 +795,7 @@ def _resolve_agent(db: Session, user: User, agent_id: Optional[str] = None) -> O
     q = db.query(AgentConfig).filter(AgentConfig.user_id == user.id)
     if agent_id:
         return q.filter(AgentConfig.id == agent_id).first()
-    return q.order_by(AgentConfig.created_at.asc()).first()
+    return q.order_by(AgentConfig.created_at, AgentConfig.id).first()
 
 
 @router.get("/list")
@@ -1042,7 +1050,7 @@ async def update_agent(
 
     for field in ['name', 'additional_instructions', 'voice_additional_instructions',
                   'inbound_first_phrase',
-                  'working_hours_start', 'working_hours_end', 'is_active', 'default_caller_id',
+                  'working_hours_start', 'working_hours_end', 'default_caller_id',
                   'webhook_url']:
         if field in update_data:
             setattr(agent, field, update_data[field])
@@ -1115,6 +1123,15 @@ async def update_agent(
     # уронить запрос, а созданное в Voximplant правило с транзакцией не откатится.
     if rebind_numbers:
         await _rebind_agent_rules(rebind_numbers, new_type)
+
+    active = update_data.get("is_active")
+    if active is not None:
+        # Состояние и граница видны планировщику с одного коммита. Повтор PUT с true
+        # для уже активного агента границу не передвигает.
+        db.refresh(agent, attribute_names=["is_active", "tasks_activated_at"], with_for_update=True)
+        if active and not agent.is_active:
+            agent.tasks_activated_at = now_utc()
+        agent.is_active = active
 
     db.commit()
     db.refresh(agent)
@@ -2463,6 +2480,98 @@ def _msk_day_bounds_utc(date: str):
     return start, start + timedelta(days=1)
 
 
+def _overdue_agent_tasks(query, agent: AgentConfig):
+    cutoff = agent.tasks_activated_at
+    return query.join(AgentContact, Task.agent_contact_id == AgentContact.id).filter(
+        Task.user_id == agent.user_id,
+        Task.is_agent_task.is_(True),
+        task_agent_id() == agent.id,
+        Task.status == TaskStatus.SCHEDULED,
+        Task.scheduled_time < cutoff if cutoff is not None else false(),
+    )
+
+
+@router.get("/tasks/overdue")
+def list_overdue_agent_tasks(
+    agent_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    agent = _resolve_agent(db, current_user, agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="not_found")
+
+    query = _overdue_agent_tasks(db.query(Task, AgentContact), agent)
+    total = query.count()
+    rows = query.order_by(Task.scheduled_time, Task.id).offset(offset).limit(limit).all()
+    return {
+        "total": total,
+        "tasks": [
+            {**_agent_task_dict(task), "contact_name": contact.name, "contact_phone": contact.phone}
+            for task, contact in rows
+        ],
+    }
+
+
+@router.post("/tasks/overdue")
+def review_overdue_agent_tasks(
+    body: AgentTaskReviewRequest,
+    agent_id: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    agent = _resolve_agent(db, current_user, agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="not_found")
+    db.refresh(agent, with_for_update=True)
+    if body.action == "run" and not agent.is_active:
+        raise HTTPException(status_code=409, detail="agent_inactive")
+
+    task_ids = set(body.task_ids)
+    tasks = (
+        _overdue_agent_tasks(db.query(Task), agent)
+        .filter(Task.id.in_(task_ids))
+        .order_by(Task.scheduled_time, Task.id)
+        .with_for_update(of=Task)
+        .all()
+    )
+    if len(tasks) != len(task_ids):
+        raise HTTPException(status_code=409, detail="overdue_tasks_changed")
+
+    now = now_utc()
+    if body.action == "cancel":
+        for task in tasks:
+            task.status = TaskStatus.CANCELLED
+            task.call_completed_at = now
+            task.call_result = json.dumps({"skipped": "owner_cancelled_overdue"})
+    else:
+        start = now
+        if body.action == "reschedule":
+            start = _parse_scheduled_time(body.scheduled_time)
+            if start < now:
+                raise HTTPException(status_code=400, detail="scheduled_time_in_past")
+
+        call_count = sum((task.channel or "call") == "call" for task in tasks)
+        if call_count > 1 and body.interval_minutes is None:
+            raise HTTPException(status_code=400, detail="call_interval_required")
+
+        first_slot, _ = adjust_to_working_hours(start, agent.working_hours_start, agent.working_hours_end)
+        call_cursor = first_slot
+        interval = timedelta(minutes=body.interval_minutes or 0)
+        for task in tasks:
+            if (task.channel or "call") == "call":
+                slot, _ = adjust_to_working_hours(call_cursor, agent.working_hours_start, agent.working_hours_end)
+                task.scheduled_time = slot
+                call_cursor = slot + interval
+            else:
+                task.scheduled_time = first_slot
+
+    db.commit()
+    return {"updated": len(tasks)}
+
+
 @router.get("/tasks/calendar")
 def agent_tasks_calendar(
     status: Optional[str] = Query("scheduled"),
@@ -2492,6 +2601,8 @@ def agent_tasks_calendar(
             q = q.filter(Task.status == TaskStatus(status))
         except ValueError:
             q = q.filter(Task.status == status)
+    if status == TaskStatus.SCHEDULED and agent.tasks_activated_at is not None:
+        q = q.filter(Task.scheduled_time >= agent.tasks_activated_at)
     rows = q.group_by(day).all()
     days = {d: int(n) for d, n in rows if d}
     return {"total": sum(days.values()), "days": days}
@@ -2524,6 +2635,8 @@ def list_agent_tasks(
             q = q.filter(Task.status == TaskStatus(status))
         except ValueError:
             q = q.filter(Task.status == status)
+    if status == TaskStatus.SCHEDULED and agent.tasks_activated_at is not None:
+        q = q.filter(Task.scheduled_time >= agent.tasks_activated_at)
 
     if date:
         day_start_utc, day_end_utc = _msk_day_bounds_utc(date)
@@ -2564,8 +2677,7 @@ def delete_agent_tasks_bulk(
 ):
     """
     Массовое удаление запланированных задач агента из календаря.
-    Без `date` — все scheduled-задачи агента, с `date` — только за этот день (МСК).
-    Задачи в других статусах (calling, completed, ...) не затрагиваются.
+    Без `date` — все задачи из календаря, с `date` — только за этот день (МСК).
     """
     agent = _resolve_agent(db, current_user, agent_id)
     if not agent:
@@ -2579,6 +2691,8 @@ def delete_agent_tasks_bulk(
         AgentContact.agent_config_id == agent.id,
         Task.status == TaskStatus.SCHEDULED,
     )
+    if agent.tasks_activated_at is not None:
+        q = q.filter(Task.scheduled_time >= agent.tasks_activated_at)
 
     if date:
         day_start_utc, day_end_utc = _msk_day_bounds_utc(date)
@@ -3131,6 +3245,14 @@ async def set_agent_contact_handoff(
 # ============================================================================
 
 
+def _finalized_agent_calls(db: Session, agent_id):
+    # Запись появляется в списках после завершения звонка или обработки события.
+    return db.query(AgentCall).filter(
+        AgentCall.agent_config_id == agent_id,
+        AgentCall.status.in_(("answered", "no_answer", "failed")),
+    )
+
+
 @router.get("/calls")
 def list_agent_calls(
     agent_contact_id: Optional[str] = Query(None),
@@ -3145,15 +3267,7 @@ def list_agent_calls(
     if not agent:
         raise HTTPException(status_code=404, detail="not_found")
 
-    # Показываем только ФИНАЛИЗИРОВАННЫЕ звонки — у которых PostCall завершился и
-    # есть достоверный результат. Промежуточные статусы ('calling' — звонок идёт,
-    # 'finalizing' — идёт пост-обработка) скрываем, чтобы в списке не появлялись
-    # звонки без подтверждённой информации.
-    FINALIZED_STATUSES = ["answered", "no_answer", "failed"]
-    q = db.query(AgentCall).filter(
-        AgentCall.agent_config_id == agent.id,
-        AgentCall.status.in_(FINALIZED_STATUSES),
-    )
+    q = _finalized_agent_calls(db, agent.id)
     if agent_contact_id:
         q = q.filter(AgentCall.agent_contact_id == agent_contact_id)
 
@@ -3173,6 +3287,61 @@ def list_agent_calls(
         "total": total,
         "calls": result,
     }
+
+
+@router.get("/calls/feed")
+def list_agent_call_feed(
+    cursor: Optional[str] = Query(None, max_length=80),
+    agent_id: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    agent = _resolve_agent(db, current_user, agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="not_found")
+
+    q = _finalized_agent_calls(db, agent.id)
+    if cursor is not None:
+        try:
+            raw_date, raw_id = cursor.split("|")
+            created_at = datetime.fromisoformat(raw_date)
+            call_id = uuid.UUID(raw_id)
+            if created_at.tzinfo is not None:
+                raise ValueError("cursor timestamp must match the database format")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid_cursor") from None
+        q = q.filter(tuple_(AgentCall.created_at, AgentCall.id) < (created_at, call_id))
+
+    page_size = 100
+    rows = q.options(
+        load_only(
+            AgentCall.id, AgentCall.created_at, AgentCall.started_at, AgentCall.agent_contact_id,
+            AgentCall.status, AgentCall.direction, AgentCall.post_call_decision,
+            AgentCall.postcall_log, AgentCall.transcript,
+        ),
+        joinedload(AgentCall.contact).load_only(AgentContact.name, AgentContact.phone),
+    ).order_by(AgentCall.created_at.desc(), AgentCall.id.desc()).limit(page_size + 1).all()
+
+    events = []
+    for call in rows[:page_size]:
+        post = call.postcall_log if isinstance(call.postcall_log, dict) else {}
+        events.append({
+            "id": str(call.id),
+            "channel": call.resolve_channel(),
+            "occurred_at": iso_utc(call.started_at or call.created_at),
+            "contact_name": call.contact.name if call.contact else None,
+            "contact_phone": call.contact.phone if call.contact else None,
+            "status": call.status,
+            "direction": call.direction or "outbound",
+            "decision": call.post_call_decision,
+            "message_sent": post.get("message_sent"),
+        })
+
+    next_cursor = None
+    if len(rows) > page_size:
+        last = rows[page_size - 1]
+        next_cursor = f"{last.created_at.isoformat()}|{last.id}"
+    return {"events": events, "next_cursor": next_cursor}
 
 
 @router.get("/calls/{call_id}")

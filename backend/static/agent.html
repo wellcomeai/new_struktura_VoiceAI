@@ -123,7 +123,7 @@
   <div class="col-left">
     <div class="panel-inner">
       <div class="panel-title">
-        <span>Работа <span class="hint" tabindex="0" data-hint="Что происходит прямо сейчас: цифры, ближайшие задачи, последние звонки и лента событий."><i class="far fa-circle-question"></i></span></span>
+        <span>Работа <span class="hint" tabindex="0" data-hint="Статистика, ближайшие задачи и лента общения агента."><i class="far fa-circle-question"></i></span></span>
         <button class="icon-btn" type="button" data-panel="left" title="Скрыть панель" aria-label="Скрыть панель «Работа»"><i class="fas fa-chevron-left"></i></button>
       </div>
       <div class="panel-scroll">
@@ -133,7 +133,7 @@
             <div class="stat-icon blue"><i class="fas fa-phone-volume"></i></div>
             <div class="stat-num" id="stat-calls">—</div>
             <div class="stat-label">Всего звонков <span class="hint" tabindex="0" data-hint="Все разговоры агента: исходящие по задачам и входящие на его номер."><i class="far fa-circle-question"></i></span></div>
-            <span class="stat-go" onclick="openCallsModal()">Все звонки →</span>
+            <a class="stat-go" href="#agent-feed">Лента общения →</a>
           </div>
           <div class="stat-card">
             <div class="stat-icon green"><i class="fas fa-users"></i></div>
@@ -155,27 +155,20 @@
             <div class="card-head-title"><i class="far fa-calendar-check"></i> Ближайшие задачи <span class="hint" tabindex="0" data-hint="Что агент собирается сделать: звонки и сообщения, поставленные вами в чате или им самим после разговоров."><i class="far fa-circle-question"></i></span></div>
             <span class="card-link" onclick="openTasksCalendar()">Календарь →</span>
           </div>
+          <button class="btn btn-secondary btn-sm" type="button" id="overdue-tasks-open" hidden></button>
           <div id="tasks-list"><div class="empty">Нет задач</div></div>
         </div>
 
-        <div class="card">
+        <section class="card" id="agent-feed" aria-labelledby="agent-feed-title">
           <div class="card-head">
-            <div class="card-head-title"><i class="fas fa-clock-rotate-left"></i> Последние звонки <span class="hint" tabindex="0" data-hint="Итоги последних разговоров: транскрипт, длительность и решение агента по каждому."><i class="far fa-circle-question"></i></span></div>
-            <span class="card-link" onclick="openCallsModal()">Все звонки →</span>
+            <div class="card-head-title" id="agent-feed-title"><i class="fas fa-comments" aria-hidden="true"></i> Лента общения</div>
+            <button type="button" class="card-link" id="agent-feed-refresh" title="Обновить ленту" aria-label="Обновить ленту"><i class="fas fa-rotate" aria-hidden="true"></i></button>
           </div>
-          <div id="recent-calls"><div class="empty">Нет звонков</div></div>
-        </div>
-
-        <!-- История работы агента (последние 100 фоновых задач: звонки + SMS) -->
-        <div class="card">
-          <div class="card-head">
-            <div class="card-head-title"><i class="fas fa-list-check"></i> История работы агента <span class="hint" tabindex="0" data-hint="Лента всех событий: звонки, SMS, сообщения в Telegram и MAX и что агент решил по каждому."><i class="far fa-circle-question"></i></span></div>
-            <span class="card-link" onclick="loadAgentHistory()" title="Обновить"><i class="fas fa-rotate"></i></span>
-          </div>
-          <div id="agent-history-list" class="agent-history-list">
-            <div class="empty">Загрузка...</div>
-          </div>
-        </div>
+          <div id="agent-feed-list"></div>
+          <div id="agent-feed-status" class="empty" role="status" hidden></div>
+          <button type="button" class="card-link" id="agent-feed-more" hidden>Загрузить ещё</button>
+          <span id="agent-feed-sentinel" aria-hidden="true"></span>
+        </section>
 
       </div>
     </div>
@@ -553,15 +546,6 @@
   </div>
 </div>
 
-<!-- MODAL: Calls -->
-<div class="modal-overlay hidden" id="calls-modal-overlay">
-  <div class="modal modal-lg">
-    <div class="modal-header"><div class="modal-title">История звонков</div><button class="modal-close" onclick="closeCallsModal()"><i class="fas fa-times"></i></button></div>
-    <div class="modal-body"><div class="empty">Загрузка...</div></div>
-    <div class="modal-footer"><button class="btn btn-secondary" onclick="closeCallsModal()">Закрыть</button></div>
-  </div>
-</div>
-
 <!-- MODAL: Tasks calendar -->
 <div class="modal-overlay hidden" id="tasks-cal-modal-overlay">
   <div class="modal modal-cal">
@@ -599,6 +583,42 @@
     </div>
   </div>
 </div>
+
+<!-- MODAL: Overdue tasks -->
+<dialog class="modal modal-lg overdue-dialog" id="overdue-tasks-dialog" aria-labelledby="overdue-tasks-title">
+  <form id="overdue-tasks-form">
+    <div class="modal-header">
+      <div class="modal-title" id="overdue-tasks-title">Просроченные задачи</div>
+      <button class="modal-close" type="button" id="overdue-tasks-close" aria-label="Закрыть" autofocus><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="form-hint">Выберите задачи для запуска, переноса или отмены. Остальные будут ждать вашего решения.</p>
+      <div id="overdue-tasks-rows"></div>
+      <div class="overdue-pages" id="overdue-tasks-pages" hidden>
+        <button class="btn btn-secondary btn-sm" type="button" id="overdue-tasks-prev">Назад</button>
+        <span id="overdue-tasks-range"></span>
+        <button class="btn btn-secondary btn-sm" type="button" id="overdue-tasks-next">Далее</button>
+      </div>
+    </div>
+    <div class="modal-footer overdue-footer">
+      <div id="overdue-tasks-selection" aria-live="polite"></div>
+      <label class="form-label">Действие
+        <select class="form-select" id="overdue-tasks-action">
+          <option value="run">Запустить выбранные</option>
+          <option value="reschedule">Перенести выбранные</option>
+          <option value="cancel">Отменить выбранные</option>
+        </select>
+      </label>
+      <label class="form-label" id="overdue-tasks-time-label" hidden>Начать с (МСК)
+        <input class="form-input" id="overdue-tasks-time" type="datetime-local">
+      </label>
+      <label class="form-label" id="overdue-tasks-interval-label" hidden>Интервал между звонками, мин
+        <input class="form-input" id="overdue-tasks-interval" type="number" min="1" max="1440" step="1" placeholder="Например, 15">
+      </label>
+      <button class="btn btn-primary" type="submit" id="overdue-tasks-submit" disabled>Подтвердить</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- MODAL: Contacts list -->
 <div class="modal-overlay hidden" id="contacts-list-modal-overlay">
@@ -917,6 +937,7 @@
 <script src="/static/agent/agent-switcher.js"></script>
 <script src="/static/agent/dashboard.js"></script>
 <script src="/static/agent/tasks-calendar.js"></script>
+<script src="/static/agent/overdue-tasks.js"></script>
 <script src="/static/agent/chat.js"></script>
 <script src="/static/agent/capabilities.js"></script>
 <script src="/static/js/voice-samples.js"></script>
@@ -926,7 +947,7 @@
 <script src="/static/agent/max-account.js"></script>
 <script src="/static/agent/contacts.js"></script>
 <script src="/static/agent/calls.js"></script>
-<script src="/static/agent/history.js"></script>
+<script src="/static/agent/communication-feed.js"></script>
 <script src="/static/agent/import.js"></script>
 <script src="/static/agent/pipeline.js"></script>
 <script src="/static/agent/knowledge-base.js"></script>

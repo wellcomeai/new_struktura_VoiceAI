@@ -4,8 +4,7 @@
  * Классический скрипт (НЕ ES-модуль): функции и состояние — глобальные.
  * Подключается из agent.html ПЕРЕД init.js. Документация: backend/static/agent/CLAUDE.md
  *
- * Принцип: слой полностью аддитивный. Не правит loadStats/loadRecentCalls/
- * loadTasks/toggleActive — навешивается поверх через MutationObserver и
+ * Принцип: слой полностью аддитивный. Навешивается через MutationObserver и
  * дополнительный 'change'-листенер. Уважает prefers-reduced-motion.
  * ========================================================================== */
 
@@ -49,7 +48,7 @@ function _initCountUp(){
 }
 
 // ── Скелетоны-заглушки в списках (до загрузки данных) ──
-// loadRecentCalls()/loadTasks() затрут их своим innerHTML.
+// loadTasks() заменит их разметкой задач.
 function _skeletonRows(n){
   let html = '';
   for(let i = 0; i < n; i++){
@@ -58,9 +57,7 @@ function _skeletonRows(n){
   return html;
 }
 function _initSkeletons(){
-  const calls = document.getElementById('recent-calls');
   const tasks = document.getElementById('tasks-list');
-  if(calls) calls.innerHTML = _skeletonRows(3);
   if(tasks) tasks.innerHTML = _skeletonRows(3);
 }
 

@@ -233,27 +233,24 @@ i.vf-fa::before, span.vf-fa::before { content: none !important; display: none !i
 .stat-links { display: flex; gap: 4px 10px; margin-top: 2px; flex-wrap: wrap; }
 .stat-links .stat-go { margin-top: 5px; }
 
-/* Списки звонков */
-.call-item { display: flex; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px solid var(--vf-border); }
-.call-item:first-child { border-top: none; padding-top: 2px; }
 .avatar { width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; background: var(--vf-accent-soft); color: var(--vf-accent); }
-.call-info { flex: 1; min-width: 0; }
-.call-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.call-meta { font-size: 11.5px; color: var(--vf-text-3); margin-top: 1px; display: flex; align-items: center; gap: 5px; overflow: hidden; white-space: nowrap; }
-.call-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
-.call-dot.answered { background: var(--vf-success); }
-.call-dot.no_answer { background: var(--vf-danger); }
-.call-time { font-size: 11.5px; color: var(--vf-text-4); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-.call-phone-ic { width: 28px; height: 28px; border-radius: 8px; background: var(--vf-success-soft); color: var(--vf-success); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: 0 0 auto; }
 .empty { font-size: 12.5px; color: var(--vf-text-4); padding: 10px 0; text-align: center; }
 
-/* История работы агента */
-.agent-history-list { max-height: 520px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-.hist-item { padding: 10px 0; border-top: 1px solid var(--vf-border); }
-.hist-item:first-child { border-top: none; padding-top: 0; }
-.hist-item-head { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; }
-.hist-item-name { font-size: 13px; font-weight: 500; line-height: 1.2; }
-.hist-item-phone { font-size: 12px; color: var(--vf-text-3); margin-top: 1px; }
+/* Лента общения */
+#agent-feed { position: relative; }
+#agent-feed-sentinel { position: absolute; bottom: 120px; left: 0; width: 1px; height: 1px; pointer-events: none; }
+#agent-feed-more { margin: 8px auto 2px; }
+#agent-feed-more:not([hidden]) { display: block; }
+.feed-event + .feed-event { border-top: 1px solid var(--vf-border); }
+.feed-event-summary { display: flex; align-items: flex-start; gap: 9px; padding: 9px 0; list-style: none; cursor: pointer; }
+.feed-event-summary::-webkit-details-marker { display: none; }
+.feed-event-summary:focus-visible { outline: 2px solid var(--vf-accent); outline-offset: -2px; border-radius: 4px; }
+.feed-event-contact { display: block; color: var(--vf-text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.feed-event-info { flex: 1; min-width: 0; }
+.feed-event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; color: var(--vf-text-3); font-size: 11.5px; margin-top: 4px; }
+.feed-event-chevron { color: var(--vf-text-4); font-size: 10px; margin-top: 9px; }
+.feed-event[open] .feed-event-chevron { transform: rotate(180deg); }
+.feed-event-details { padding-bottom: 8px; overflow-wrap: anywhere; }
 
 /* Кредиты */
 .exp-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; }
@@ -547,6 +544,20 @@ i.vf-fa::before, span.vf-fa::before { content: none !important; display: none !i
 .modal-close:hover { background: var(--vf-surface-3); color: var(--vf-text); }
 .modal-body { flex: 1; overflow-y: auto; padding: 4px 22px 18px; color: var(--vf-text); }
 .modal-footer { padding: 12px 22px 18px; border-top: 1px solid var(--vf-border); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+#overdue-tasks-open { margin-bottom: 10px; }
+.overdue-dialog { width: calc(100% - 32px); margin: auto; padding: 0; }
+.overdue-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+.overdue-dialog:not([open]), .overdue-dialog [hidden], #overdue-tasks-open[hidden] { display: none; }
+#overdue-tasks-form { display: flex; flex-direction: column; min-height: 0; }
+.overdue-task-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--vf-border); cursor: pointer; }
+.overdue-task-row input { margin-top: 3px; flex: 0 0 auto; }
+.overdue-task-row strong { overflow-wrap: anywhere; }
+.overdue-task-meta { display: block; color: var(--vf-text-3); font-size: 12px; }
+.overdue-pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 12px; }
+.overdue-footer { align-items: flex-end; justify-content: flex-start; }
+.overdue-footer .form-label { flex: 1 1 170px; margin-bottom: 0; }
+.overdue-footer #overdue-tasks-selection { flex-basis: 100%; font-size: 12px; }
 
 /* Формы */
 .form-group { margin-bottom: 14px; }

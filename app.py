@@ -1881,6 +1881,20 @@ def ensure_agent_inbound_first_phrase_column():
         logger.error(f"❌ ensure_agent_inbound_first_phrase_column error: {e}")
 
 
+def ensure_agent_task_review_column():
+    """Активные агенты получают границу проверки при следующем включении."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    if not inspector.has_table("agent_configs"):
+        return
+    if "tasks_activated_at" not in {c["name"] for c in inspector.get_columns("agent_configs")}:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE agent_configs ADD COLUMN IF NOT EXISTS tasks_activated_at TIMESTAMPTZ"
+            ))
+
+
 def ensure_agent_orchestrator_model_migration():
     """
     Переводит агентов с устаревших слагов моделей на актуальные.
@@ -2508,6 +2522,7 @@ async def startup_event():
                 
                 # Шаг 3: Комплексная проверка и исправление схемы
                 check_and_fix_all_missing_columns()
+                ensure_agent_task_review_column()
 
                 # Шаг 3.1: Верификация физлиц, телефонный кошелёк, номера физлиц.
                 # Рано: дальнейшие шаги читают users через ORM (telephony_balance).

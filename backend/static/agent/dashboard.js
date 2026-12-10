@@ -66,9 +66,9 @@ function showDashboard(){
   renderDocsGrid();
   loadModels();
   loadStats();
-  loadRecentCalls();
-  loadAgentHistory();
+  loadAgentFeed();
   loadTasks();
+  loadOverdueTaskCount();
   loadPhoneNumbers();
   loadTelegramStatus();
   loadKnowledgeBaseStatus();
@@ -135,25 +135,6 @@ async function loadStats(){
     const s = await r.json();
     document.getElementById('stat-calls').textContent = s.total_calls||0;
     document.getElementById('stat-contacts').textContent = s.total_contacts||0;
-  }catch(e){}
-}
-
-async function loadRecentCalls(){
-  try{
-    const r = await apiFetch(API + '/calls?limit=5&offset=0');
-    if(!r || r.status!==200) return;
-    const data = await r.json();
-    const el = document.getElementById('recent-calls');
-    if(!data.calls || !data.calls.length){ el.innerHTML='<div class="empty">Нет звонков</div>'; return; }
-    el.innerHTML = data.calls.slice(0,5).map(c => `
-      <div class="call-item">
-        <div class="avatar">${esc((c.contact_name||'?').trim().charAt(0).toUpperCase())}</div>
-        <div class="call-info">
-          <div class="call-name">${esc(c.contact_name||'—')}</div>
-          <div class="call-meta"><span class="call-dot ${c.status==='answered'?'answered':'no_answer'}"></span> <i class="fas ${c.direction==='inbound'?'fa-arrow-down':'fa-arrow-up'}" title="${directionRu(c.direction)}" style="color:${c.direction==='inbound'?'#0891B2':'#7C3AED'}"></i> ${decisionRu(c.post_call_decision)} · ${fmtDate(c.started_at)}</div>
-        </div>
-        <div class="call-phone-ic"><i class="fas ${c.direction==='inbound'?'fa-phone-volume':'fa-phone'}"></i></div>
-      </div>`).join('');
   }catch(e){}
 }
 

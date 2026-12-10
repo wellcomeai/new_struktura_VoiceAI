@@ -41,7 +41,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('active-toggle').addEventListener('change', toggleActive);
   document.querySelectorAll('.doc-tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
-  ['edit-modal-overlay','contact-modal-overlay','calls-modal-overlay',
+  ['edit-modal-overlay','contact-modal-overlay',
    'contacts-list-modal-overlay','contact-details-modal-overlay',
    'instructions-modal-overlay','telegram-modal-overlay','tg-account-modal-overlay',
    'import-modal-overlay','memory-modal-overlay'].forEach(id => {
@@ -50,5 +50,5 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 
-document.addEventListener('keydown', e => { if(e.key==='Escape') ['edit-modal-overlay','contact-modal-overlay','calls-modal-overlay','tasks-cal-modal-overlay','contacts-list-modal-overlay','contact-details-modal-overlay','instructions-modal-overlay','telegram-modal-overlay','tg-account-modal-overlay','max-account-modal-overlay','import-modal-overlay','memory-modal-overlay'].forEach(id=>document.getElementById(id)?.classList.add('hidden')); });
+document.addEventListener('keydown', e => { if(e.key==='Escape') ['edit-modal-overlay','contact-modal-overlay','tasks-cal-modal-overlay','contacts-list-modal-overlay','contact-details-modal-overlay','instructions-modal-overlay','telegram-modal-overlay','tg-account-modal-overlay','max-account-modal-overlay','import-modal-overlay','memory-modal-overlay'].forEach(id=>document.getElementById(id)?.classList.add('hidden')); });
 

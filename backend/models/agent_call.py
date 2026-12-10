@@ -104,7 +104,7 @@ class AgentCall(Base):
     def __repr__(self):
         return f"<AgentCall {self.id} status={self.status} decision={self.post_call_decision}>"
 
-    def _resolve_channel(self):
+    def resolve_channel(self):
         """
         Канал события для UI: "sms", "telegram", "max", "reply_check"
         (проверка ответа клиента) или "call".
@@ -140,7 +140,7 @@ class AgentCall(Base):
     def to_dict(self):
         return {
             "id": str(self.id),
-            "channel": self._resolve_channel(),
+            "channel": self.resolve_channel(),
             "agent_contact_id": str(self.agent_contact_id) if self.agent_contact_id else None,
             "agent_config_id": str(self.agent_config_id) if self.agent_config_id else None,
             "user_id": str(self.user_id) if self.user_id else None,

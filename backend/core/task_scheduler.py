@@ -39,6 +39,7 @@ from backend.models.agent_call import AgentCall
 from backend.services.voximplant_partner import get_voximplant_partner_service
 from backend.services.agent_orchestrator import PreCallOrchestrator, PostCallOrchestrator
 from backend.services.agent_reply_check import REPLY_CHECK_CHANNEL, client_reply_since
+from backend.services.agent_task_review import requires_review, task_agent_id
 from backend.services import agent_handoff
 from backend.services.agent_handoff import HANDOFF_CHANNEL
 from backend.core.timezone_utils import (
@@ -270,7 +271,7 @@ class TaskScheduler:
         """
         Забронировать до AGENT_BATCH_SIZE наступивших задач агента (синхронно, в потоке).
 
-        Пропускаются: задачи выключенных агентов (ждут включения), контакты, по
+        Пропускаются задачи выключенных агентов, задачи до границы включения и контакты, по
         которым прямо сейчас идёт звонок, разбор или другая задача (не звоним
         человеку дважды параллельно). Не больше одной задачи на контакт за проход.
         """
@@ -289,16 +290,20 @@ class TaskScheduler:
                 other_task.agent_contact_id == Task.agent_contact_id,
                 other_task.status == TaskStatus.PENDING,
             ))
-            inactive_agent = exists().where(and_(
+            agent_blocks_task = exists().where(and_(
                 AgentContact.id == Task.agent_contact_id,
-                AgentConfig.id == AgentContact.agent_config_id,
-                AgentConfig.is_active == False,  # noqa: E712
+                AgentConfig.user_id == Task.user_id,
+                AgentConfig.id == task_agent_id(),
+                or_(
+                    AgentConfig.is_active.is_(False),
+                    Task.scheduled_time < AgentConfig.tasks_activated_at,
+                ),
             ))
             rows = sdb.query(Task.id, Task.agent_contact_id).filter(
                 Task.status == TaskStatus.SCHEDULED,
                 Task.scheduled_time <= now,
                 Task.is_agent_task == True,  # noqa: E712
-                ~inactive_agent,
+                ~agent_blocks_task,
                 ~busy_contact,
                 ~contact_in_work,
             ).order_by(Task.scheduled_time.asc()).limit(AGENT_BATCH_SIZE * 3).with_for_update(
@@ -393,7 +398,7 @@ class TaskScheduler:
                 is_fresh = started is not None and started >= fresh_from
                 if is_call and not dialed and is_fresh and task.call_result != REQUEUED_MARK:
                     task.status = TaskStatus.SCHEDULED
-                    task.scheduled_time = now
+                    # Изначальное время нужно для проверки после включения агента.
                     task.call_result = REQUEUED_MARK
                     task.agent_call_id = None
                     requeued += 1
@@ -671,14 +676,13 @@ class TaskScheduler:
             if not agent_config:
                 agent_config = db.query(AgentConfig).filter(
                     AgentConfig.user_id == task.user_id,
-                ).order_by(AgentConfig.created_at.asc()).first()
+                ).order_by(AgentConfig.created_at, AgentConfig.id).first()
 
-            # Skip if the agent is missing or inactive (toggle off).
-            # Задача уже забронирована (PENDING) — возвращаем в очередь, она
-            # выполнится, когда агента включат.
-            if not agent_config or not agent_config.is_active:
-                logger.info(f"[TASK-SCHEDULER] Skipping agent task {task.id}: agent missing or inactive")
+            # Агент мог выключиться или включиться между выборкой и исполнением.
+            if not agent_config or not agent_config.is_active or requires_review(task, agent_config):
+                logger.info(f"[TASK-SCHEDULER] Returning agent task {task.id} to scheduled")
                 task.status = TaskStatus.SCHEDULED
+                task.call_started_at = None
                 db.commit()
                 return
 
